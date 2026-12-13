@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f141c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="ArabOCR PDF" />
+  <meta name="description" content="Offline-capable Arabic PDF reader with Tesseract.js and local Falcon-OCR (ONNX WebGPU/WASM) in the browser." />
+  <title>ArabOCR PDF — Offline Arabic PDF Reader, Tesseract.js &amp; Local Falcon-OCR</title>
+
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@6/dist/tesseract.min.js"></script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Toolbar -->
+    <header class="topbar">
+      <div class="topbar-group brand-group">
+        <button id="btn-toggle-sidebar" class="btn btn-icon tablet-only" type="button" aria-label="Toggle Pages Sidebar" title="Pages">
+          &#9776;
+        </button>
+        <div class="brand-logo" aria-hidden="true">ع</div>
+        <div class="brand-text">
+          <h1>ArabOCR PDF</h1>
+          <span id="doc-name" class="doc-name">No PDF loaded</span>
+        </div>
+      </div>
+
+      <div class="topbar-group file-group">
+        <label class="btn btn-primary" for="pdf-file-input">
+          <span>Open PDF</span>
+          <input id="pdf-file-input" type="file" accept="application/pdf" hidden />
+        </label>
+        <button id="btn-sample-pdf" class="btn btn-secondary" type="button" title="Generate a 3-page scanned Arabic PDF in the browser to test OCR immediately">
+          Sample PDF
+        </button>
+      </div>
+
+      <div class="topbar-group nav-group" id="viewer-controls">
+        <button id="btn-prev-page" class="btn btn-icon" type="button" title="Previous Page" aria-label="Previous Page" disabled>&#8592;</button>
+        <div class="page-indicator">
+          <input id="input-page-num" type="number" min="1" value="1" aria-label="Current page" disabled />
+          <span>/</span>
+          <span id="total-pages">0</span>
+        </div>
+        <button id="btn-next-page" class="btn btn-icon" type="button" title="Next Page" aria-label="Next Page" disabled>&#8594;</button>
+
+        <div class="divider"></div>
+
+        <button id="btn-zoom-out" class="btn btn-icon" type="button" title="Zoom Out" aria-label="Zoom Out" disabled>&minus;</button>
+        <span id="zoom-label" class="zoom-label">100%</span>
+        <button id="btn-zoom-in" class="btn btn-icon" type="button" title="Zoom In" aria-label="Zoom In" disabled>+</button>
+        <button id="btn-zoom-fit" class="btn btn-ghost btn-sm" type="button" title="Fit to width" disabled>Fit</button>
+
+        <div class="divider"></div>
+
+        <button id="btn-toggle-select" class="btn btn-accent" type="button" title="Drag on the page to OCR a selected image area" disabled>
+          &#9986; Select Area
+        </button>
+      </div>
+
+      <div class="topbar-group settings-group">
+        <label class="inline-field" title="OCR Engine">
+          <span>Engine</span>
+          <select id="select-engine">
+            <option value="tesseract" selected>Tesseract.js (Arabic)</option>
+            <option value="falcon">Falcon-OCR (Local ONNX)</option>
+          </select>
+        </label>
+
+        <!-- Tesseract-specific quick settings -->
+        <div id="tesseract-quick-settings" class="inline-group">
+          <label class="inline-field" title="OCR Language">
+            <span>Lang</span>
+            <select id="select-lang">
+              <option value="ara" selected>Arabic (ara)</option>
+              <option value="ara+eng">Arabic + English</option>
+              <option value="eng">English (eng)</option>
+            </select>
+          </label>
+          <label class="inline-field hide-compact" title="Render scale used for OCR accuracy">
+            <span>DPI</span>
+            <select id="select-ocr-scale">
+              <option value="2">Fast (2x)</option>
+              <option value="2.75" selected>Accurate (2.75x)</option>
+              <option value="3.5">Ultra (3.5x)</option>
+            </select>
+          </label>
+          <label class="checkbox-field hide-compact" title="Apply gentle grayscale & contrast stretch before OCR">
+            <input id="chk-enhance" type="checkbox" />
+            <span>Enhance</span>
+          </label>
+        </div>
+
+        <!-- Falcon-specific quick settings -->
+        <div id="falcon-quick-settings" class="inline-group hidden">
+          <label class="inline-field" title="Falcon-OCR output mode">
+            <span>Mode</span>
+            <select id="select-falcon-category">
+              <option value="plain" selected>Plain Text</option>
+              <option value="table">Table (HTML)</option>
+              <option value="formula">Formula (LaTeX)</option>
+            </select>
+          </label>
+        </div>
+
+        <button id="btn-open-models" class="btn btn-secondary btn-sm" type="button" title="Download Falcon-OCR locally & manage offline PWA storage">
+          <span id="models-status-dot" class="status-dot"></span>
+          <span>Models &amp; Offline</span>
+        </button>
+
+        <button id="btn-install-pwa" class="btn btn-accent btn-sm hidden" type="button" title="Install as an offline app">
+          Install App
+        </button>
+      </div>
+    </header>
+
+    <!-- Backdrop for tablet slide-over sidebar -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+    <!-- Main 3-Pane Workspace -->
+    <main class="workspace" data-mobile-tab="viewer">
+      <!-- Left Sidebar: Pages & Multi-Page Selection -->
+      <aside id="sidebar" class="sidebar">
+        <div class="pane-header">
+          <h2>Pages</h2>
+          <div class="pane-header-right">
+            <span id="selected-pages-badge" class="badge">0 selected</span>
+            <button id="btn-close-sidebar" class="btn btn-ghost btn-xs tablet-only" type="button" aria-label="Close pages panel">&times;</button>
+          </div>
+        </div>
+
+        <div class="page-range-box">
+          <input id="input-page-range" type="text" placeholder="e.g. 1, 3-5" aria-label="Page range" disabled />
+          <button id="btn-apply-range" class="btn btn-secondary btn-sm" type="button" disabled>Apply</button>
+        </div>
+
+        <div class="quick-select-row">
+          <button id="btn-select-all-pages" class="link-btn" type="button" disabled>All</button>
+          <button id="btn-select-none-pages" class="link-btn" type="button" disabled>None</button>
+          <button id="btn-select-current-page" class="link-btn" type="button" disabled>Current Only</button>
+        </div>
+
+        <div id="page-list" class="page-list">
+          <div class="empty-hint">Open a PDF to list pages.</div>
+        </div>
+      </aside>
+
+      <!-- Center Stage: PDF Viewer & Region Selector -->
+      <section id="viewer-pane" class="viewer-pane">
+        <div id="select-mode-banner" class="select-mode-banner hidden">
+          <span><strong>Region OCR Mode:</strong> Drag with mouse, finger, or Apple Pencil over any Arabic text.</span>
+          <button id="btn-exit-select-mode" class="btn btn-ghost btn-sm" type="button">Done</button>
+        </div>
+
+        <div id="drop-empty-state" class="empty-state">
+          <div class="empty-card">
+            <div class="empty-icon">PDF</div>
+            <h2>Offline Arabic PDF Reader &amp; OCR</h2>
+            <p>Drop or open any PDF, or load a sample 3-page scanned Arabic PDF. Run <strong>Tesseract.js</strong> or download <strong>Falcon-OCR</strong> locally to work 100% offline on desktop, iPad, and mobile.</p>
+            <div class="empty-actions">
+              <label class="btn btn-primary" for="pdf-file-input">Choose PDF File</label>
+              <button id="btn-sample-pdf-empty" class="btn btn-secondary" type="button">Load Sample Arabic PDF</button>
+              <button id="btn-open-models-empty" class="btn btn-accent" type="button">Download Falcon-OCR / Offline</button>
+            </div>
+            <p class="privacy-note">100% client-side PWA — documents never leave your device.</p>
+          </div>
+        </div>
+
+        <div id="canvas-scroll" class="canvas-scroll hidden">
+          <div id="page-stage" class="page-stage">
+            <canvas id="pdf-canvas"></canvas>
+            <div id="selection-overlay" class="selection-overlay">
+              <div id="selection-box" class="selection-box hidden"></div>
+              <div id="selection-floating-bar" class="selection-floating-bar hidden">
+                <button id="btn-floating-ocr" class="btn btn-primary btn-sm" type="button">OCR Selection</button>
+                <button id="btn-floating-clear" class="btn btn-ghost btn-sm" type="button">Clear</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Panel: OCR Actions, Word Trimmer & Editor -->
+      <aside id="ocr-pane" class="ocr-pane">
+        <div class="ocr-action-bar">
+          <button id="btn-ocr-selection" class="btn btn-accent btn-sm" type="button" disabled title="OCR the rectangle drawn on the current page">
+            OCR Selection
+          </button>
+          <button id="btn-ocr-pages" class="btn btn-primary btn-sm" type="button" disabled title="OCR checked pages (or current page if none checked)">
+            OCR Selected
+          </button>
+          <button id="btn-ocr-all" class="btn btn-secondary btn-sm" type="button" disabled title="OCR every page in the PDF">
+            OCR Whole PDF
+          </button>
+        </div>
+
+        <!-- Falcon not-downloaded inline prompt -->
+        <div id="falcon-missing-banner" class="info-banner hidden">
+          <span><strong>Falcon-OCR</strong> is not downloaded in this browser yet (~434 MB).</span>
+          <button id="btn-banner-download-falcon" class="btn btn-primary btn-xs" type="button">Download Locally</button>
+        </div>
+
+        <!-- Progress Banner -->
+        <div id="ocr-progress-box" class="progress-box hidden">
+          <div class="progress-top">
+            <span id="ocr-status-text">Initializing OCR engine...</span>
+            <button id="btn-cancel-ocr" class="btn btn-danger btn-xs" type="button">Cancel</button>
+          </div>
+          <div class="progress-track">
+            <div id="ocr-progress-bar" class="progress-bar" style="width: 0%"></div>
+          </div>
+          <div id="ocr-live-preview" class="ocr-live-preview hidden" dir="rtl"></div>
+        </div>
+
+        <!-- Idle State -->
+        <div id="ocr-empty-state" class="ocr-empty-state">
+          <h3>Ready for Arabic OCR</h3>
+          <ul>
+            <li><strong>Whole PDF:</strong> Recognize every page sequentially.</li>
+            <li><strong>Selected Pages:</strong> Check pages in the Pages tab or enter a range like <code>1, 3-5</code>.</li>
+            <li><strong>Page Selection (Image):</strong> Tap <em>Select Area</em>, drag over any region, then edit words and trim words before or after before copying or saving.</li>
+            <li><strong>Local Falcon-OCR:</strong> Switch Engine to <em>Falcon-OCR (Local ONNX)</em> and download it into browser storage via <em>Models &amp; Offline</em>.</li>
+          </ul>
+        </div>
+
+        <!-- Word Editor View (for Image Selection OCR or Single-Page Word Editing) -->
+        <div id="word-editor-view" class="ocr-result-view hidden">
+          <div class="result-subheader">
+            <div>
+              <h3 id="word-editor-title">Selection OCR Editor</h3>
+              <span id="word-editor-meta" class="meta-text">0 words</span>
+            </div>
+            <div class="subheader-actions">
+              <button id="btn-back-to-pages" class="btn btn-ghost btn-xs hidden" type="button">&#8592; All Pages</button>
+              <button id="btn-rerun-crop" class="btn btn-secondary btn-xs hidden" type="button" title="Re-run OCR on this crop with current engine/settings">Re-run OCR</button>
+            </div>
+          </div>
+
+          <!-- Cropped Image Preview with Interactive Word Bounding Boxes -->
+          <div id="crop-preview-section" class="crop-preview-section hidden">
+            <div class="crop-preview-header">
+              <span>Cropped Image Preview</span>
+              <label class="checkbox-field small" id="show-boxes-label">
+                <input id="chk-show-boxes" type="checkbox" checked />
+                <span>Word Boxes</span>
+              </label>
+            </div>
+            <div class="crop-preview-stage">
+              <canvas id="crop-preview-canvas"></canvas>
+            </div>
+          </div>
+
+          <!-- Word Selection, Edit & Trim Controls -->
+          <div class="word-toolbar">
+            <div class="word-edit-row">
+              <input id="input-edit-word" class="rtl-input" dir="rtl" type="text" placeholder="اختر كلمة لتعديلها..." disabled />
+              <button id="btn-insert-before" class="btn btn-ghost btn-xs" type="button" title="Insert a new word before the selected word" disabled>+ Before</button>
+              <button id="btn-insert-after" class="btn btn-ghost btn-xs" type="button" title="Insert a new word after the selected word" disabled>+ After</button>
+            </div>
+
+            <div class="trim-actions-row">
+              <button id="btn-toggle-range-mode" class="btn btn-ghost btn-xs" type="button" title="Touch-friendly range select: tap start word then tap end word">
+                Range: Off
+              </button>
+              <button id="btn-trim-before" class="btn btn-warning btn-xs" type="button" disabled title="Remove all words before the selected word/range">
+                &#9986; Trim Before
+              </button>
+              <button id="btn-trim-after" class="btn btn-warning btn-xs" type="button" disabled title="Remove all words after the selected word/range">
+                Trim After &#9986;
+              </button>
+              <button id="btn-keep-selected" class="btn btn-secondary btn-xs" type="button" disabled title="Keep only the selected word(s), trimming both before and after">
+                Keep Only
+              </button>
+              <button id="btn-delete-words" class="btn btn-danger btn-xs" type="button" disabled title="Delete only the selected word(s)">
+                Delete
+              </button>
+              <div class="spacer"></div>
+              <button id="btn-undo-words" class="btn btn-ghost btn-xs" type="button" disabled>Undo</button>
+              <button id="btn-restore-words" class="btn btn-ghost btn-xs" type="button" disabled>Restore All</button>
+            </div>
+          </div>
+
+          <!-- Interactive RTL Word Chips -->
+          <div class="chips-section">
+            <div class="chips-hint" id="chips-hint">
+              Tap a word to select &middot; <strong>Shift+Click</strong> or <strong>Range Mode</strong> for a span &middot; <strong>Double-tap</strong> to edit inline
+            </div>
+            <div id="word-chips-container" class="word-chips-container" dir="rtl"></div>
+          </div>
+
+          <!-- Final Output Box -->
+          <div class="final-output-section">
+            <div class="output-header">
+              <label for="textarea-word-output">Final Text (ready to copy or save)</label>
+              <span id="word-output-count" class="meta-text">0 chars</span>
+            </div>
+            <textarea id="textarea-word-output" class="rtl-textarea" dir="rtl" rows="4" placeholder="النص المستخرج سيظهر هنا..."></textarea>
+            <div class="output-actions">
+              <button id="btn-copy-selection" class="btn btn-primary btn-sm" type="button">Copy Text</button>
+              <button id="btn-save-selection" class="btn btn-secondary btn-sm" type="button">Save .txt</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Multi-Page / Whole PDF Result View -->
+        <div id="pages-result-view" class="ocr-result-view hidden">
+          <div class="result-subheader">
+            <div>
+              <h3 id="pages-result-title">Document OCR Result</h3>
+              <span id="pages-result-meta" class="meta-text">0 pages</span>
+            </div>
+            <div class="subheader-actions">
+              <button id="btn-toggle-combined" class="btn btn-ghost btn-xs" type="button">Combined</button>
+              <button id="btn-copy-all" class="btn btn-primary btn-xs" type="button">Copy All</button>
+              <button id="btn-save-all" class="btn btn-secondary btn-xs" type="button">Save .txt</button>
+            </div>
+          </div>
+
+          <div id="pages-cards-container" class="pages-cards-container"></div>
+
+          <div id="pages-combined-container" class="pages-combined-container hidden">
+            <textarea id="textarea-combined-output" class="rtl-textarea full-height" dir="rtl"></textarea>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Mobile Bottom Tab Bar (< 768px) -->
+    <nav id="mobile-tab-bar" class="mobile-tab-bar" aria-label="Workspace sections">
+      <button class="mobile-tab-btn" data-tab="pages" type="button">
+        <span class="tab-icon">&#9776;</span>
+        <span>Pages</span>
+        <span id="mobile-pages-pill" class="tab-pill hidden">0</span>
+      </button>
+      <button class="mobile-tab-btn active" data-tab="viewer" type="button">
+        <span class="tab-icon">&#128196;</span>
+        <span>PDF</span>
+      </button>
+      <button class="mobile-tab-btn" data-tab="ocr" type="button">
+        <span class="tab-icon">&#10024;</span>
+        <span>OCR &amp; Words</span>
+        <span id="mobile-ocr-pill" class="tab-pill hidden">!</span>
+      </button>
+    </nav>
+
+    <!-- Offline PWA & Local Models Modal -->
+    <div id="models-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="models-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div>
+            <h2 id="models-modal-title">Offline Models &amp; PWA Storage</h2>
+            <p class="modal-subtitle">Download OCR engines directly into your browser for 100% offline use on desktop, iPad, and mobile.</p>
+          </div>
+          <button id="btn-close-models" class="btn btn-icon" type="button" aria-label="Close modal">&times;</button>
+        </div>
+
+        <div class="modal-body">
+          <!-- PWA & Offline Status Card -->
+          <section class="model-card">
+            <div class="model-card-top">
+              <div>
+                <h3>Offline App (PWA) Status</h3>
+                <p id="pwa-status-text" class="meta-text">Checking Service Worker &amp; storage...</p>
+              </div>
+              <span id="network-badge" class="badge">Online</span>
+            </div>
+            <div class="model-card-meta-row">
+              <span id="storage-usage-text" class="meta-text">Storage: checking...</span>
+              <span id="webgpu-status-text" class="meta-text">Hardware: checking...</span>
+            </div>
+            <div class="model-card-actions">
+              <button id="btn-modal-install-pwa" class="btn btn-accent btn-sm hidden" type="button">Install App to Device</button>
+              <button id="btn-precache-tesseract" class="btn btn-secondary btn-sm" type="button">Pre-download Tesseract Arabic (~14 MB)</button>
+            </div>
+            <p id="ios-pwa-hint" class="hint-note hidden">
+              <strong>iPhone / iPad Install:</strong> In Safari, tap the <strong>Share</strong> button and choose <strong>Add to Home Screen</strong> for full-screen offline access.
+            </p>
+          </section>
+
+          <!-- Falcon-OCR Local Browser Download Card -->
+          <section class="model-card">
+            <div class="model-card-top">
+              <div>
+                <h3>Falcon-OCR (Local Browser ONNX)</h3>
+                <p class="meta-text">TII's 270M early-fusion vision-language OCR model running locally via ONNX Runtime Web (WebGPU / WASM).</p>
+              </div>
+              <span id="falcon-cache-badge" class="badge">Not Downloaded</span>
+            </div>
+
+            <div class="note-callout">
+              <strong>About Falcon-OCR-Arabic weights:</strong> TII's specialized <em>Falcon-OCR-Arabic</em> fine-tuned checkpoint has not been publicly released for download yet (only a preview Space is published). The one-click download below uses the Apache-2.0 <strong>Falcon-OCR v1.5 INT8 ONNX</strong> build (<code>acid1burn/falcon_ocr_kv_token_q8.onnx</code>, ~434 MB, 6,766 Arabic BPE tokens). When Arabic fine-tuned ONNX weights are released, you can load them directly via the Custom Repo or Local Files options below.
+            </div>
+
+            <div id="falcon-download-progress" class="progress-box inline-progress hidden">
+              <div class="progress-top">
+                <span id="falcon-dl-status">Starting download...</span>
+                <button id="btn-cancel-falcon-dl" class="btn btn-danger btn-xs" type="button">Cancel</button>
+              </div>
+              <div class="progress-track">
+                <div id="falcon-dl-bar" class="progress-bar" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <div class="model-card-actions">
+              <button id="btn-download-falcon" class="btn btn-primary btn-sm" type="button">Download Falcon-OCR INT8 (~434 MB)</button>
+              <button id="btn-use-falcon" class="btn btn-accent btn-sm hidden" type="button">Switch to Falcon-OCR</button>
+              <button id="btn-delete-falcon" class="btn btn-danger btn-sm hidden" type="button">Delete Local Copy</button>
+            </div>
+
+            <!-- Falcon Runtime Options -->
+            <div class="falcon-options-grid">
+              <label class="field-stack">
+                <span>Execution Backend</span>
+                <select id="select-falcon-backend">
+                  <option value="auto" selected>Auto (WebGPU &rarr; WASM)</option>
+                  <option value="webgpu">WebGPU Only</option>
+                  <option value="wasm">WASM CPU Only</option>
+                </select>
+              </label>
+              <label class="field-stack">
+                <span>Max Image Size (RAM / Speed)</span>
+                <select id="select-falcon-maxdim">
+                  <option value="448">448 px (Fast / Mobile)</option>
+                  <option value="672" selected>672 px (Balanced / iPad)</option>
+                  <option value="896">896 px (High Detail / Desktop)</option>
+                </select>
+              </label>
+              <label class="field-stack">
+                <span>Max Output Tokens</span>
+                <select id="select-falcon-maxtokens">
+                  <option value="256">256 (Crop / Snippet)</option>
+                  <option value="512" selected>512 (Paragraph)</option>
+                  <option value="1024">1024 (Full Page)</option>
+                </select>
+              </label>
+            </div>
+
+            <!-- Custom Hugging Face Repo or Local File Import -->
+            <details class="advanced-details">
+              <summary>Load Custom Hugging Face Repo or Local Falcon-OCR-Arabic ONNX Files</summary>
+              <div class="advanced-section">
+                <h4>Option A — Download from a Hugging Face ONNX Repo</h4>
+                <div class="custom-repo-grid">
+                  <input id="input-custom-repo" type="text" placeholder="e.g. org/falcon-ocr-arabic-onnx" />
+                  <input id="input-custom-onnx-file" type="text" placeholder="falcon_ocr_kv_token_q8.onnx" value="falcon_ocr_kv_token_q8.onnx" />
+                  <button id="btn-download-custom-falcon" class="btn btn-secondary btn-sm" type="button">Download</button>
+                </div>
+
+                <h4>Option B — Import Local ONNX Files (Offline from Mac / iPad Files)</h4>
+                <div class="local-import-grid">
+                  <label class="file-picker-row">
+                    <span>Model (.onnx)</span>
+                    <input id="input-local-onnx" type="file" accept=".onnx" />
+                  </label>
+                  <label class="file-picker-row">
+                    <span>config.json</span>
+                    <input id="input-local-config" type="file" accept=".json" />
+                  </label>
+                  <label class="file-picker-row">
+                    <span>tokenizer.json</span>
+                    <input id="input-local-tokenizer" type="file" accept=".json" />
+                  </label>
+                  <button id="btn-import-local-falcon" class="btn btn-secondary btn-sm" type="button">Save Files to Browser Cache</button>
+                </div>
+              </div>
+            </details>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
