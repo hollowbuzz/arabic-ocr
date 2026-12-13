@@ -1,6 +1,5 @@
-const APP_CACHE = 'arabocr-shell-v2';
-const RUNTIME_CACHE = 'arabocr-runtime-v2';
-const MODEL_CACHE_PREFIX = 'arabocr-models-';
+const APP_CACHE = 'arabocr-shell-v3';
+const RUNTIME_CACHE = 'arabocr-runtime-v3';
 
 const APP_SHELL_URLS = [
   './',
@@ -8,7 +7,6 @@ const APP_SHELL_URLS = [
   './styles.css',
   './app.js',
   './pdf-sample.js',
-  './falcon-ocr.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -35,7 +33,6 @@ self.addEventListener('install', (event) => {
       const shellCache = await caches.open(APP_CACHE);
       await shellCache.addAll(APP_SHELL_URLS);
 
-      // Best-effort precache of core CDN libraries (don't fail install if offline)
       const runtimeCache = await caches.open(RUNTIME_CACHE);
       await Promise.allSettled(
         CORE_CDN_URLS.map(async (url) => {
@@ -60,7 +57,7 @@ self.addEventListener('activate', (event) => {
       await Promise.all(
         keys.map((key) => {
           if (key === APP_CACHE || key === RUNTIME_CACHE) return null;
-          if (key.startsWith(MODEL_CACHE_PREFIX)) return null; // Preserve downloaded Falcon models
+          // Also cleans up any old arabocr-models-* cache from previous builds
           return caches.delete(key);
         })
       );
@@ -81,12 +78,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Let falcon-ocr.js handle large Hugging Face model downloads directly with streaming progress
-  if (url.hostname === 'huggingface.co' || url.hostname.endsWith('.hf.co') || url.hostname.endsWith('.xethub.hf.co')) {
-    return;
-  }
-
-  // Same-origin requests: Stale-While-Revalidate / Network-first with cache fallback
+  // Same-origin requests: Network-first with instant cache fallback for offline boot
   if (url.origin === self.location.origin) {
     event.respondWith(
       (async () => {
@@ -110,7 +102,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Immutable CDN dependencies (PDF.js, Tesseract.js, ONNX Runtime Web, Google Fonts): Cache-first
+  // Immutable CDN dependencies (PDF.js, Tesseract.js worker/core/traineddata, Google Fonts): Cache-first
   if (CACHEABLE_CDN_HOSTS.has(url.hostname)) {
     event.respondWith(
       (async () => {

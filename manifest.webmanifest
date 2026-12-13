@@ -1,7 +1,7 @@
 {
   "name": "ArabOCR PDF — Offline Arabic PDF & OCR",
   "short_name": "ArabOCR PDF",
-  "description": "Offline-capable Arabic PDF reader with Tesseract.js and local Falcon-OCR (ONNX WebGPU/WASM) directly in your browser.",
+  "description": "Offline-capable Arabic PDF reader with fast parallel Tesseract.js OCR and word-level editing directly in your browser.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

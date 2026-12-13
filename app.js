@@ -1,19 +1,10 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
 import { buildSampleArabicPdf } from './pdf-sample.js';
-import {
-  FALCON_PRESETS,
-  detectWebGpuSupport,
-  getStorageSummary,
-  getCachedFalconInfo,
-  downloadFalconModel,
-  cancelFalconDownload,
-  importLocalFalconFiles,
-  deleteCachedFalconModel,
-  runFalconOcrOnCanvas
-} from './falcon-ocr.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc =
   'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+
+const DEFAULT_TITLE = 'ArabOCR PDF — Fast Offline Arabic PDF Reader & Tesseract.js OCR';
 
 // ---------- Application State ----------
 const state = {
@@ -25,10 +16,7 @@ const state = {
   renderTask: null,
   pageViewportSize: { width: 0, height: 0 },
 
-  // Engine & offline model state
-  engine: 'tesseract', // 'tesseract' | 'falcon'
-  falconCached: false,
-  falconDownloading: false,
+  // PWA & settings
   deferredInstallPrompt: null,
   swReady: false,
 
@@ -45,13 +33,22 @@ const state = {
   dragStart: null,
   selectionRect: null, // { page, nx, ny, nw, nh }
 
-  // Tesseract worker
-  worker: null,
-  workerLang: null,
+  // Parallel Tesseract worker pool
+  workerPool: [],
+  poolLang: null,
   isOcrRunning: false,
   cancelRequested: false,
+  workerProgress: new Map(), // workerIndex -> 0..1
 
-  // OCR results: Map<pageNum, { page, text, words, imageCanvas, engine }>
+  // Background keep-alive handles (AudioContext, Web Lock, Wake Lock)
+  keepAlive: {
+    audioCtx: null,
+    audioSource: null,
+    wakeLock: null,
+    releaseWebLock: null
+  },
+
+  // OCR results: Map<pageNum, { page, text, words }>
   pageResults: new Map(),
   activeResultMode: null, // 'selection' | 'pages' | 'single-page-words'
   combinedView: false,
@@ -83,7 +80,7 @@ const el = {
   pdfFileInput: document.getElementById('pdf-file-input'),
   btnSamplePdf: document.getElementById('btn-sample-pdf'),
   btnSamplePdfEmpty: document.getElementById('btn-sample-pdf-empty'),
-  btnOpenModelsEmpty: document.getElementById('btn-open-models-empty'),
+  btnOpenOfflineEmpty: document.getElementById('btn-open-offline-empty'),
 
   btnToggleSidebar: document.getElementById('btn-toggle-sidebar'),
   btnCloseSidebar: document.getElementById('btn-close-sidebar'),
@@ -101,16 +98,13 @@ const el = {
   zoomLabel: document.getElementById('zoom-label'),
   btnToggleSelect: document.getElementById('btn-toggle-select'),
 
-  selectEngine: document.getElementById('select-engine'),
-  tesseractQuickSettings: document.getElementById('tesseract-quick-settings'),
-  falconQuickSettings: document.getElementById('falcon-quick-settings'),
   selectLang: document.getElementById('select-lang'),
   selectOcrScale: document.getElementById('select-ocr-scale'),
+  selectWorkers: document.getElementById('select-workers'),
   chkEnhance: document.getElementById('chk-enhance'),
-  selectFalconCategory: document.getElementById('select-falcon-category'),
 
-  btnOpenModels: document.getElementById('btn-open-models'),
-  modelsStatusDot: document.getElementById('models-status-dot'),
+  btnOpenOffline: document.getElementById('btn-open-offline'),
+  offlineStatusDot: document.getElementById('offline-status-dot'),
   btnInstallPwa: document.getElementById('btn-install-pwa'),
 
   selectedPagesBadge: document.getElementById('selected-pages-badge'),
@@ -137,13 +131,11 @@ const el = {
   btnOcrSelection: document.getElementById('btn-ocr-selection'),
   btnOcrPages: document.getElementById('btn-ocr-pages'),
   btnOcrAll: document.getElementById('btn-ocr-all'),
-  falconMissingBanner: document.getElementById('falcon-missing-banner'),
-  btnBannerDownloadFalcon: document.getElementById('btn-banner-download-falcon'),
 
   ocrProgressBox: document.getElementById('ocr-progress-box'),
   ocrStatusText: document.getElementById('ocr-status-text'),
   ocrProgressBar: document.getElementById('ocr-progress-bar'),
-  ocrLivePreview: document.getElementById('ocr-live-preview'),
+  ocrProgressMeta: document.getElementById('ocr-progress-meta'),
   btnCancelOcr: document.getElementById('btn-cancel-ocr'),
 
   ocrEmptyState: document.getElementById('ocr-empty-state'),
@@ -190,36 +182,22 @@ const el = {
   mobilePagesPill: document.getElementById('mobile-pages-pill'),
   mobileOcrPill: document.getElementById('mobile-ocr-pill'),
 
-  // Models & Offline modal
-  modelsModal: document.getElementById('models-modal'),
-  btnCloseModels: document.getElementById('btn-close-models'),
+  // Offline & Speed modal
+  offlineModal: document.getElementById('offline-modal'),
+  btnCloseOffline: document.getElementById('btn-close-offline'),
+  cpuInfoText: document.getElementById('cpu-info-text'),
+  poolStatusBadge: document.getElementById('pool-status-badge'),
+  selectWorkersModal: document.getElementById('select-workers-modal'),
+  selectOcrScaleModal: document.getElementById('select-ocr-scale-modal'),
+  chkBgKeepalive: document.getElementById('chk-bg-keepalive'),
+  chkEnhanceModal: document.getElementById('chk-enhance-modal'),
+
   pwaStatusText: document.getElementById('pwa-status-text'),
   networkBadge: document.getElementById('network-badge'),
   storageUsageText: document.getElementById('storage-usage-text'),
-  webgpuStatusText: document.getElementById('webgpu-status-text'),
   btnModalInstallPwa: document.getElementById('btn-modal-install-pwa'),
   btnPrecacheTesseract: document.getElementById('btn-precache-tesseract'),
   iosPwaHint: document.getElementById('ios-pwa-hint'),
-
-  falconCacheBadge: document.getElementById('falcon-cache-badge'),
-  falconDownloadProgress: document.getElementById('falcon-download-progress'),
-  falconDlStatus: document.getElementById('falcon-dl-status'),
-  falconDlBar: document.getElementById('falcon-dl-bar'),
-  btnCancelFalconDl: document.getElementById('btn-cancel-falcon-dl'),
-  btnDownloadFalcon: document.getElementById('btn-download-falcon'),
-  btnUseFalcon: document.getElementById('btn-use-falcon'),
-  btnDeleteFalcon: document.getElementById('btn-delete-falcon'),
-  selectFalconBackend: document.getElementById('select-falcon-backend'),
-  selectFalconMaxDim: document.getElementById('select-falcon-maxdim'),
-  selectFalconMaxTokens: document.getElementById('select-falcon-maxtokens'),
-
-  inputCustomRepo: document.getElementById('input-custom-repo'),
-  inputCustomOnnxFile: document.getElementById('input-custom-onnx-file'),
-  btnDownloadCustomFalcon: document.getElementById('btn-download-custom-falcon'),
-  inputLocalOnnx: document.getElementById('input-local-onnx'),
-  inputLocalConfig: document.getElementById('input-local-config'),
-  inputLocalTokenizer: document.getElementById('input-local-tokenizer'),
-  btnImportLocalFalcon: document.getElementById('btn-import-local-falcon'),
 
   toast: document.getElementById('toast')
 };
@@ -339,6 +317,138 @@ function isIosOrIpadOs() {
   );
 }
 
+function getRecommendedWorkerCount() {
+  const cores = navigator.hardwareConcurrency || 4;
+  if (isMobileViewport() || isIosOrIpadOs()) {
+    return Math.min(2, Math.max(1, cores));
+  }
+  return Math.min(4, Math.max(2, Math.floor(cores / 2)));
+}
+
+function getConfiguredWorkerCount(pageCount = Infinity) {
+  const raw = el.selectWorkers.value;
+  const desired = raw === 'auto' ? getRecommendedWorkerCount() : Math.max(1, parseInt(raw, 10) || 1);
+  return Math.max(1, Math.min(desired, pageCount));
+}
+
+function formatDuration(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return '';
+  if (sec < 60) return `${Math.max(1, Math.round(sec))}s`;
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return `${m}m ${s}s`;
+}
+
+// ---------- Background Tab / Window Keep-Alive ----------
+/**
+ * Prevents browsers (Chrome, Safari, Edge, Firefox) from pausing or throttling
+ * OCR when the user switches to another tab or another OS window:
+ * 1. Plays an inaudible (-100 dB) looping silent buffer via Web Audio API during active OCR,
+ *    which exempts the tab from background throttling & tab freezing.
+ * 2. Holds a Web Lock (`navigator.locks`) so Chromium Page Lifecycle does not freeze the tab.
+ * 3. Acquires a Screen Wake Lock so laptops/iPads don't sleep mid-batch.
+ * All resources are released immediately when OCR completes or is cancelled.
+ */
+async function acquireBackgroundKeepAlive() {
+  if (!el.chkBgKeepalive.checked) return;
+
+  // 1. Silent Web Audio keep-alive (must be invoked from a user gesture)
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx && !state.keepAlive.audioCtx) {
+      const ctx = new AudioCtx();
+      const buffer = ctx.createBuffer(1, Math.max(1, ctx.sampleRate), ctx.sampleRate);
+      // Tiny sub-audible DC-free signal so browser audio pipeline treats playback as active
+      const ch = buffer.getChannelData(0);
+      ch[0] = 1e-6;
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+      const gain = ctx.createGain();
+      gain.gain.value = 0.00001; // -100 dB (completely inaudible)
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
+      src.start();
+      state.keepAlive.audioCtx = ctx;
+      state.keepAlive.audioSource = src;
+    }
+  } catch {
+    // Ignore if browser blocks audio
+  }
+
+  // 2. Web Locks API — prevents tab freezing while held
+  try {
+    if (navigator.locks && !state.keepAlive.releaseWebLock) {
+      navigator.locks
+        .request('arabocr-active-ocr', () => new Promise((resolve) => {
+          state.keepAlive.releaseWebLock = resolve;
+        }))
+        .catch(() => {});
+    }
+  } catch {
+    // Ignore
+  }
+
+  // 3. Screen Wake Lock — prevents sleep on mobile/iPad/laptop
+  try {
+    if (navigator.wakeLock && !state.keepAlive.wakeLock && document.visibilityState === 'visible') {
+      state.keepAlive.wakeLock = await navigator.wakeLock.request('screen');
+    }
+  } catch {
+    // Ignore if unavailable
+  }
+}
+
+async function releaseBackgroundKeepAlive() {
+  if (state.keepAlive.audioSource) {
+    try {
+      state.keepAlive.audioSource.stop();
+    } catch {
+      // ignore
+    }
+    state.keepAlive.audioSource = null;
+  }
+  if (state.keepAlive.audioCtx) {
+    try {
+      await state.keepAlive.audioCtx.close();
+    } catch {
+      // ignore
+    }
+    state.keepAlive.audioCtx = null;
+  }
+  if (state.keepAlive.releaseWebLock) {
+    try {
+      state.keepAlive.releaseWebLock();
+    } catch {
+      // ignore
+    }
+    state.keepAlive.releaseWebLock = null;
+  }
+  if (state.keepAlive.wakeLock) {
+    try {
+      await state.keepAlive.wakeLock.release();
+    } catch {
+      // ignore
+    }
+    state.keepAlive.wakeLock = null;
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    if (!state.isOcrRunning && document.title !== DEFAULT_TITLE) {
+      document.title = DEFAULT_TITLE;
+    } else if (state.isOcrRunning && el.chkBgKeepalive.checked && navigator.wakeLock && !state.keepAlive.wakeLock) {
+      navigator.wakeLock.request('screen').then((lock) => {
+        state.keepAlive.wakeLock = lock;
+      }).catch(() => {});
+    }
+  }
+});
+
 // ---------- Mobile Tabs & Tablet Drawer ----------
 function setMobileTab(tab) {
   state.mobileTab = tab;
@@ -359,7 +469,7 @@ function setTabletDrawerOpen(open) {
   el.sidebarBackdrop.classList.toggle('hidden', !open);
 }
 
-// ---------- PWA Service Worker & Offline Models ----------
+// ---------- PWA Service Worker & Offline Settings ----------
 async function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) {
     el.pwaStatusText.textContent = 'Service Workers not supported in this browser.';
@@ -369,7 +479,7 @@ async function registerServiceWorker() {
     const reg = await navigator.serviceWorker.register('./sw.js');
     state.swReady = true;
     el.pwaStatusText.textContent = reg.active
-      ? 'Offline PWA active — app shell & cached OCR runtimes work without internet.'
+      ? 'Offline PWA active — app shell & cached Tesseract Arabic data work without internet.'
       : 'Service Worker installed — reload once to finalize offline shell.';
     updateTopStatusDot();
   } catch (err) {
@@ -387,106 +497,50 @@ function updateNetworkStatus() {
 }
 
 function updateTopStatusDot() {
-  el.modelsStatusDot.classList.remove('ready', 'offline');
+  el.offlineStatusDot.classList.remove('ready', 'offline');
   if (!navigator.onLine) {
-    el.modelsStatusDot.classList.add('offline');
-  } else if (state.falconCached || state.swReady) {
-    el.modelsStatusDot.classList.add('ready');
+    el.offlineStatusDot.classList.add('offline');
+  } else if (state.swReady) {
+    el.offlineStatusDot.classList.add('ready');
   }
 }
 
-async function refreshModelsModalState() {
+async function refreshOfflineModalState() {
   updateNetworkStatus();
 
-  const [falconInfo, storage, webgpu] = await Promise.all([
-    getCachedFalconInfo(),
-    getStorageSummary(),
-    detectWebGpuSupport()
-  ]);
+  const cores = navigator.hardwareConcurrency || 4;
+  const activeCount = getConfiguredWorkerCount();
+  el.cpuInfoText.textContent = `${cores} logical CPU cores detected · Running up to ${activeCount} parallel worker${activeCount === 1 ? '' : 's'} for multi-page OCR.`;
+  el.poolStatusBadge.textContent =
+    state.workerPool.length > 0
+      ? `${state.workerPool.length} Warm (${state.poolLang})`
+      : `${activeCount}x Parallel Ready`;
 
-  state.falconCached = falconInfo.cached;
-  updateFalconEngineUI();
-  updateTopStatusDot();
-
-  const persistTag = storage.persisted ? ' · Persistent' : '';
-  el.storageUsageText.textContent = `Browser Storage: ${storage.usageMb} MB used` +
-    (storage.quotaMb ? ` / ${storage.quotaMb} MB quota` : '') + persistTag;
-  el.webgpuStatusText.textContent = webgpu.reason;
-
-  if (falconInfo.cached) {
-    const sizeMb = falconInfo.sizeBytes ? `${Math.round(falconInfo.sizeBytes / (1024 * 1024))} MB` : 'Cached';
-    el.falconCacheBadge.textContent = `Downloaded Offline · ${sizeMb}`;
-    el.falconCacheBadge.classList.add('success');
-    el.btnDownloadFalcon.textContent = 'Re-download Falcon-OCR INT8';
-    el.btnUseFalcon.classList.remove('hidden');
-    el.btnDeleteFalcon.classList.remove('hidden');
-  } else {
-    el.falconCacheBadge.textContent = 'Not Downloaded';
-    el.falconCacheBadge.classList.remove('success');
-    el.btnDownloadFalcon.textContent = 'Download Falcon-OCR INT8 (~434 MB)';
-    el.btnUseFalcon.classList.add('hidden');
-    el.btnDeleteFalcon.classList.add('hidden');
+  let storageText = 'Browser Storage: available';
+  if (navigator.storage && navigator.storage.estimate) {
+    try {
+      const est = await navigator.storage.estimate();
+      const usedMb = Math.round((est.usage || 0) / (1024 * 1024));
+      const quotaMb = Math.round((est.quota || 0) / (1024 * 1024));
+      storageText = `Browser Storage: ${usedMb} MB used` + (quotaMb ? ` / ${quotaMb} MB quota` : '');
+    } catch {
+      // ignore
+    }
   }
+  el.storageUsageText.textContent = storageText;
 
   const standalone =
     window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
   el.iosPwaHint.classList.toggle('hidden', standalone || !isIosOrIpadOs());
 }
 
-function updateFalconEngineUI() {
-  const isFalcon = state.engine === 'falcon';
-  el.selectEngine.value = state.engine;
-  el.tesseractQuickSettings.classList.toggle('hidden', isFalcon);
-  el.falconQuickSettings.classList.toggle('hidden', !isFalcon);
-  el.falconMissingBanner.classList.toggle('hidden', !(isFalcon && !state.falconCached));
+function openOfflineModal() {
+  el.offlineModal.classList.remove('hidden');
+  refreshOfflineModalState();
 }
 
-function openModelsModal() {
-  el.modelsModal.classList.remove('hidden');
-  refreshModelsModalState();
-}
-
-function closeModelsModal() {
-  el.modelsModal.classList.add('hidden');
-}
-
-async function handleDownloadFalcon(customOpts = null) {
-  if (state.falconDownloading) return;
-  if (!navigator.onLine) {
-    showToast('You are offline — connect to download Falcon-OCR');
-    return;
-  }
-
-  state.falconDownloading = true;
-  el.falconDownloadProgress.classList.remove('hidden');
-  el.btnDownloadFalcon.disabled = true;
-  el.btnDownloadCustomFalcon.disabled = true;
-  el.falconDlBar.style.width = '2%';
-  el.falconDlStatus.textContent = 'Starting download...';
-
-  try {
-    await downloadFalconModel({
-      ...(customOpts || FALCON_PRESETS['falcon-ocr-q8']),
-      onProgress: ({ stage, percent }) => {
-        el.falconDlStatus.textContent = stage;
-        el.falconDlBar.style.width = `${percent}%`;
-      }
-    });
-    showToast('Falcon-OCR saved locally in browser for offline use!');
-    await refreshModelsModalState();
-  } catch (err) {
-    if (err.name === 'AbortError') {
-      showToast('Falcon-OCR download cancelled');
-    } else {
-      console.error('Falcon download failed:', err);
-      showToast(`Download failed: ${err.message}`);
-    }
-  } finally {
-    state.falconDownloading = false;
-    el.btnDownloadFalcon.disabled = false;
-    el.btnDownloadCustomFalcon.disabled = false;
-    el.falconDownloadProgress.classList.add('hidden');
-  }
+function closeOfflineModal() {
+  el.offlineModal.classList.add('hidden');
 }
 
 async function handlePrecacheTesseractArabic() {
@@ -497,13 +551,10 @@ async function handlePrecacheTesseractArabic() {
   el.btnPrecacheTesseract.disabled = true;
   el.btnPrecacheTesseract.textContent = 'Downloading Tesseract Arabic...';
   try {
-    const prevLang = el.selectLang.value;
-    el.selectLang.value = 'ara';
-    await ensureTesseractWorker();
-    el.selectLang.value = prevLang;
+    await ensureWorkerPool('ara', 1);
     el.btnPrecacheTesseract.textContent = 'Tesseract Arabic Cached Offline ✓';
     showToast('Tesseract Arabic traineddata cached for offline use');
-    await refreshModelsModalState();
+    await refreshOfflineModalState();
   } catch (err) {
     console.error('Failed to precache Tesseract Arabic:', err);
     el.btnPrecacheTesseract.textContent = 'Pre-download Tesseract Arabic (~14 MB)';
@@ -817,48 +868,84 @@ el.selectionOverlay.addEventListener('pointerup', (e) => {
   runSelectionOcr(rect);
 });
 
-// ---------- High-Res Rendering & Preprocessing for OCR ----------
-async function renderPageForOcr(pageNum, cropRect = null) {
-  const ocrScale =
-    state.engine === 'falcon'
-      ? 2.2
-      : parseFloat(el.selectOcrScale.value) || 2.75;
+// ---------- Fast Offscreen PDF Page Rendering & Preprocessing ----------
+function createOffscreenOrDomCanvas(width, height) {
+  if (typeof OffscreenCanvas !== 'undefined') {
+    return new OffscreenCanvas(width, height);
+  }
+  const c = document.createElement('canvas');
+  c.width = width;
+  c.height = height;
+  return c;
+}
+
+async function canvasToBlobFast(canvas, mime = 'image/jpeg', quality = 0.94) {
+  if (typeof canvas.convertToBlob === 'function') {
+    return canvas.convertToBlob({ type: mime, quality });
+  }
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error('Canvas encoding failed'))),
+      mime,
+      quality
+    );
+  });
+}
+
+/**
+ * Renders a PDF page (or cropped region) for OCR.
+ * For full pages during parallel batch runs, uses OffscreenCanvas -> JPEG Blob
+ * so pages render fast off-DOM and transfer cleanly to background Tesseract workers.
+ */
+async function renderPageForOcr(pageNum, { cropRect = null, returnDomCanvas = false, scaleOverride = null } = {}) {
+  const ocrScale = scaleOverride || parseFloat(el.selectOcrScale.value) || 2;
   const page = await state.pdfDoc.getPage(pageNum);
   const viewport = page.getViewport({ scale: ocrScale });
 
-  const fullCanvas = document.createElement('canvas');
-  fullCanvas.width = Math.ceil(viewport.width);
-  fullCanvas.height = Math.ceil(viewport.height);
-  const fullCtx = fullCanvas.getContext('2d', { willReadFrequently: true });
+  const fullW = Math.ceil(viewport.width);
+  const fullH = Math.ceil(viewport.height);
+  const fullCanvas = returnDomCanvas
+    ? Object.assign(document.createElement('canvas'), { width: fullW, height: fullH })
+    : createOffscreenOrDomCanvas(fullW, fullH);
+
+  const fullCtx = fullCanvas.getContext('2d', { willReadFrequently: el.chkEnhance.checked });
   fullCtx.fillStyle = '#ffffff';
-  fullCtx.fillRect(0, 0, fullCanvas.width, fullCanvas.height);
+  fullCtx.fillRect(0, 0, fullW, fullH);
 
   await page.render({ canvasContext: fullCtx, viewport }).promise;
 
   let targetCanvas = fullCanvas;
 
   if (cropRect) {
-    const sx = Math.max(0, Math.floor(cropRect.nx * fullCanvas.width));
-    const sy = Math.max(0, Math.floor(cropRect.ny * fullCanvas.height));
-    const sw = Math.max(10, Math.min(fullCanvas.width - sx, Math.ceil(cropRect.nw * fullCanvas.width)));
-    const sh = Math.max(10, Math.min(fullCanvas.height - sy, Math.ceil(cropRect.nh * fullCanvas.height)));
+    const sx = Math.max(0, Math.floor(cropRect.nx * fullW));
+    const sy = Math.max(0, Math.floor(cropRect.ny * fullH));
+    const sw = Math.max(10, Math.min(fullW - sx, Math.ceil(cropRect.nw * fullW)));
+    const sh = Math.max(10, Math.min(fullH - sy, Math.ceil(cropRect.nh * fullH)));
 
     const pad = 18;
     const cropCanvas = document.createElement('canvas');
     cropCanvas.width = sw + pad * 2;
     cropCanvas.height = sh + pad * 2;
-    const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
+    const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: el.chkEnhance.checked });
     cropCtx.fillStyle = '#ffffff';
     cropCtx.fillRect(0, 0, cropCanvas.width, cropCanvas.height);
     cropCtx.drawImage(fullCanvas, sx, sy, sw, sh, pad, pad, sw, sh);
     targetCanvas = cropCanvas;
   }
 
-  if (state.engine === 'tesseract' && el.chkEnhance.checked) {
+  if (el.chkEnhance.checked) {
     enhanceCanvasForOcr(targetCanvas);
   }
 
-  return targetCanvas;
+  if (returnDomCanvas) {
+    return targetCanvas;
+  }
+
+  const blob = await canvasToBlobFast(targetCanvas, cropRect ? 'image/png' : 'image/jpeg', 0.94);
+  // Release canvas memory immediately
+  targetCanvas.width = 1;
+  targetCanvas.height = 1;
+  return blob;
 }
 
 function enhanceCanvasForOcr(canvas) {
@@ -890,41 +977,15 @@ function enhanceCanvasForOcr(canvas) {
   ctx.putImageData(imgData, 0, 0);
 }
 
-// ---------- Tesseract.js v6 Worker ----------
-let activeProgressPrefix = '';
+// ---------- Parallel Tesseract.js v6 Worker Pool ----------
+let singleRunLogger = null;
 
-async function ensureTesseractWorker() {
-  const desiredLang = el.selectLang.value || 'ara';
-
-  if (state.worker && state.workerLang === desiredLang) {
-    return state.worker;
-  }
-
-  if (state.worker) {
-    try {
-      await state.worker.terminate();
-    } catch {
-      // ignore
-    }
-    state.worker = null;
-    state.workerLang = null;
-  }
-
-  updateProgress(`Loading Tesseract (${desiredLang})...`, 5);
-
-  const worker = await window.Tesseract.createWorker(desiredLang, 1, {
-    logger: (m) => {
-      if (!state.isOcrRunning || state.engine !== 'tesseract') return;
-      const pct = typeof m.progress === 'number' ? Math.round(m.progress * 100) : 0;
-      const statusLabel = formatTesseractStatus(m.status);
-      const prefix = activeProgressPrefix ? `${activeProgressPrefix} — ` : '';
-      updateProgress(`${prefix}${statusLabel} (${pct}%)`, pct);
-    }
-  });
-
-  state.worker = worker;
-  state.workerLang = desiredLang;
-  return worker;
+async function terminateWorkerPool() {
+  const old = state.workerPool;
+  state.workerPool = [];
+  state.poolLang = null;
+  state.workerProgress.clear();
+  await Promise.allSettled(old.map((w) => w.terminate().catch(() => {})));
 }
 
 function formatTesseractStatus(status) {
@@ -942,6 +1003,62 @@ function formatTesseractStatus(status) {
     default:
       return status || 'Processing';
   }
+}
+
+/**
+ * Ensures at least `neededCount` warm Tesseract.js workers for `desiredLang`.
+ * Warms worker #0 first so `ara.traineddata.gz` downloads only once into IndexedDB,
+ * then spawns any additional parallel workers concurrently from local cache.
+ */
+async function ensureWorkerPool(desiredLang, neededCount, onStatus) {
+  const lang = desiredLang || el.selectLang.value || 'ara';
+  const count = Math.max(1, neededCount);
+
+  if (state.poolLang && state.poolLang !== lang) {
+    await terminateWorkerPool();
+  }
+
+  const createIndexedWorker = async (workerIdx) => {
+    const worker = await window.Tesseract.createWorker(lang, 1, {
+      logger: (m) => {
+        if (m.status === 'recognizing text' && typeof m.progress === 'number') {
+          state.workerProgress.set(workerIdx, m.progress);
+        }
+        if (singleRunLogger && workerIdx === 0) {
+          singleRunLogger(m);
+        }
+      }
+    });
+    return worker;
+  };
+
+  // Create first worker alone so traineddata is cached once before parallel workers open it
+  if (state.workerPool.length === 0) {
+    onStatus?.(`Loading Tesseract (${lang})...`, 5);
+    const first = await createIndexedWorker(0);
+    if (state.cancelRequested) {
+      await first.terminate().catch(() => {});
+      return [];
+    }
+    state.workerPool.push(first);
+    state.poolLang = lang;
+  }
+
+  const missing = count - state.workerPool.length;
+  if (missing > 0) {
+    onStatus?.(`Starting ${count} parallel OCR workers...`, 12);
+    const startIdx = state.workerPool.length;
+    const spawned = await Promise.all(
+      Array.from({ length: missing }, (_, i) => createIndexedWorker(startIdx + i))
+    );
+    if (state.cancelRequested) {
+      await Promise.allSettled(spawned.map((w) => w.terminate().catch(() => {})));
+      return [];
+    }
+    state.workerPool.push(...spawned);
+  }
+
+  return state.workerPool.slice(0, count);
 }
 
 function extractWordsFromTesseract(data) {
@@ -995,62 +1112,13 @@ function wordsToText(words) {
   return out;
 }
 
-// ---------- Unified OCR Engine Dispatch (Tesseract.js OR Local Falcon-OCR) ----------
-async function recognizeCanvasWithActiveEngine(canvas, labelPrefix) {
-  if (state.engine === 'falcon') {
-    const res = await runFalconOcrOnCanvas(canvas, {
-      category: el.selectFalconCategory.value || 'plain',
-      maxDim: parseInt(el.selectFalconMaxDim.value, 10) || 672,
-      maxNewTokens: parseInt(el.selectFalconMaxTokens.value, 10) || 512,
-      backendPreference: el.selectFalconBackend.value || 'auto',
-      shouldCancel: () => state.cancelRequested,
-      onProgress: (msg, pct) => {
-        const prefix = labelPrefix ? `${labelPrefix} — ` : '';
-        updateProgress(`${prefix}${msg}`, pct);
-      },
-      onPartialText: (partial) => {
-        if (partial) {
-          el.ocrLivePreview.textContent = partial;
-          el.ocrLivePreview.classList.remove('hidden');
-        }
-      }
-    });
-    const words = textToWords(res.text);
-    return {
-      text: res.text,
-      words,
-      hasWordBoxes: false,
-      engineLabel: `Falcon-OCR (${(res.backend || 'onnx').toUpperCase()})`,
-      cancelled: res.cancelled
-    };
-  }
-
-  // Default: Tesseract.js
-  activeProgressPrefix = labelPrefix;
-  const worker = await ensureTesseractWorker();
-  if (state.cancelRequested) return { text: '', words: [], hasWordBoxes: false, cancelled: true };
-
-  const ret = await worker.recognize(canvas, {}, { blocks: true });
-  if (state.cancelRequested) return { text: '', words: [], hasWordBoxes: false, cancelled: true };
-
-  const words = extractWordsFromTesseract(ret.data);
-  const text = wordsToText(words) || (ret.data?.text || '').trim();
-  return {
-    text,
-    words,
-    hasWordBoxes: words.some((w) => !!w.bbox),
-    engineLabel: `Tesseract (${el.selectLang.value})`,
-    cancelled: false
-  };
-}
-
 function setOcrRunning(running) {
   state.isOcrRunning = running;
   state.cancelRequested = false;
   el.ocrProgressBox.classList.toggle('hidden', !running);
   if (!running) {
-    el.ocrLivePreview.classList.add('hidden');
-    el.ocrLivePreview.textContent = '';
+    el.ocrProgressMeta.textContent = '';
+    singleRunLogger = null;
   }
   el.btnOcrSelection.disabled = running || !state.pdfDoc;
   el.btnOcrPages.disabled = running || !state.pdfDoc;
@@ -1058,40 +1126,22 @@ function setOcrRunning(running) {
   el.btnRerunCrop.disabled = running;
 }
 
-function updateProgress(text, percent) {
+function updateProgress(text, percent, metaText = '') {
   el.ocrStatusText.textContent = text;
   el.ocrProgressBar.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+  el.ocrProgressMeta.textContent = metaText;
 }
 
 async function cancelActiveOcr() {
   if (!state.isOcrRunning) return;
   state.cancelRequested = true;
-  updateProgress('Cancelling OCR...', 0);
-  if (state.engine === 'tesseract' && state.worker) {
-    try {
-      await state.worker.terminate();
-    } catch {
-      // ignore
-    }
-    state.worker = null;
-    state.workerLang = null;
-  }
+  updateProgress('Cancelling OCR workers...', 0, '');
+  await terminateWorkerPool();
+  await releaseBackgroundKeepAlive();
+  document.title = DEFAULT_TITLE;
 }
 
-async function ensureEngineReadyBeforeRun() {
-  if (state.engine === 'falcon') {
-    const info = await getCachedFalconInfo();
-    state.falconCached = info.cached;
-    updateFalconEngineUI();
-    if (!info.cached) {
-      showToast('Download Falcon-OCR locally first');
-      openModelsModal();
-      return false;
-    }
-  }
-  return true;
-}
-
+// ---------- Selection (Image Crop) OCR ----------
 async function runSelectionOcr(rect) {
   if (!state.pdfDoc || state.isOcrRunning) return;
   if (!rect) {
@@ -1099,108 +1149,228 @@ async function runSelectionOcr(rect) {
     showToast('Drag a rectangle on the page to select text for OCR');
     return;
   }
-  if (!(await ensureEngineReadyBeforeRun())) return;
 
+  await acquireBackgroundKeepAlive();
   if (isMobileViewport()) setMobileTab('ocr');
   setOcrRunning(true);
 
   try {
     updateProgress('Cropping high-resolution region...', 10);
-    const cropCanvas = await renderPageForOcr(rect.page, rect);
+    // Crops are small so use at least 2.5x scale for razor-sharp Arabic letters & dots
+    const cropScale = Math.max(2.5, parseFloat(el.selectOcrScale.value) || 2);
+    const cropCanvas = await renderPageForOcr(rect.page, {
+      cropRect: rect,
+      returnDomCanvas: true,
+      scaleOverride: cropScale
+    });
     if (state.cancelRequested) return;
 
-    const result = await recognizeCanvasWithActiveEngine(cropCanvas, `Page ${rect.page} Selection`);
-    if (result.cancelled) {
-      showToast('OCR cancelled');
-      return;
-    }
+    const lang = el.selectLang.value || 'ara';
+    singleRunLogger = (m) => {
+      if (!state.isOcrRunning) return;
+      const pct = typeof m.progress === 'number' ? Math.round(m.progress * 100) : 0;
+      updateProgress(`Page ${rect.page} Selection — ${formatTesseractStatus(m.status)} (${pct}%)`, pct);
+    };
+
+    const workers = await ensureWorkerPool(lang, 1, updateProgress);
+    if (state.cancelRequested || !workers.length) return;
+
+    const ret = await workers[0].recognize(cropCanvas, {}, { blocks: true });
+    if (state.cancelRequested) return;
+
+    const words = extractWordsFromTesseract(ret.data);
 
     openWordEditor({
-      sourceLabel: `Page ${rect.page} Selection · ${result.engineLabel}`,
+      sourceLabel: `Page ${rect.page} — Selected Area`,
       sourcePage: rect.page,
       isCrop: true,
-      hasWordBoxes: result.hasWordBoxes,
+      hasWordBoxes: words.some((w) => !!w.bbox),
       cropRect: { ...rect },
       cropCanvas,
-      words: result.words
+      words
     });
 
     showToast(
-      result.words.length > 0
-        ? `Recognized ${result.words.length} word${result.words.length === 1 ? '' : 's'} — edit or trim before copying`
+      words.length > 0
+        ? `Recognized ${words.length} word${words.length === 1 ? '' : 's'} — edit or trim before copying`
         : 'No text detected in selected area'
     );
   } catch (err) {
-    if (err.message === 'FALCON_NOT_DOWNLOADED') {
-      openModelsModal();
-    } else if (!state.cancelRequested) {
+    if (!state.cancelRequested) {
       console.error('Selection OCR failed:', err);
-      showToast(err.message || 'OCR failed');
+      showToast('OCR failed — check console for details');
     } else {
       showToast('OCR cancelled');
     }
   } finally {
-    activeProgressPrefix = '';
+    await releaseBackgroundKeepAlive();
     setOcrRunning(false);
+    document.title = DEFAULT_TITLE;
   }
 }
 
+// ---------- Fast Parallel Multi-Page & Whole-PDF OCR ----------
 async function runPagesOcr(pageNumbers, titleLabel) {
   if (!state.pdfDoc || state.isOcrRunning || !pageNumbers.length) return;
-  if (!(await ensureEngineReadyBeforeRun())) return;
 
   const sortedPages = [...pageNumbers].sort((a, b) => a - b);
+  const total = sortedPages.length;
+  const lang = el.selectLang.value || 'ara';
+  const poolSize = getConfiguredWorkerCount(total);
+
+  // Start background keep-alive immediately inside the user click gesture
+  await acquireBackgroundKeepAlive();
   if (isMobileViewport()) setMobileTab('ocr');
   setOcrRunning(true);
+  state.workerProgress.clear();
+
+  const startedAt = performance.now();
+  let completed = 0;
+
+  // Lightweight live progress updater driven by worker events (no rAF dependency)
+  const refreshBatchProgress = () => {
+    if (!state.isOcrRunning) return;
+    let inFlightFraction = 0;
+    for (const v of state.workerProgress.values()) {
+      inFlightFraction += Math.max(0, Math.min(1, v));
+    }
+    const effectiveDone = Math.min(total, completed + inFlightFraction);
+    const pct = Math.min(99, Math.round((effectiveDone / total) * 100));
+
+    const elapsedSec = (performance.now() - startedAt) / 1000;
+    let meta = `${poolSize} parallel worker${poolSize === 1 ? '' : 's'}`;
+    if (completed > 0 && elapsedSec > 0.3) {
+      const rate = completed / elapsedSec;
+      const remainingSec = (total - completed) / rate;
+      meta += ` · ${rate.toFixed(1)} pg/s · ~${formatDuration(remainingSec)} left`;
+    }
+    if (el.chkBgKeepalive.checked) {
+      meta += ' · BG active';
+    }
+
+    updateProgress(
+      `Recognizing ${completed}/${total} page${total === 1 ? '' : 's'} (${pct}%)...`,
+      pct,
+      meta
+    );
+    document.title = `[${completed}/${total} · ${pct}%] ArabOCR PDF`;
+  };
 
   try {
-    let completed = 0;
+    updateProgress(`Preparing ${poolSize} parallel Tesseract worker${poolSize === 1 ? '' : 's'}...`, 4);
+    const workers = await ensureWorkerPool(lang, poolSize, updateProgress);
+    if (state.cancelRequested || !workers.length) return;
 
-    for (const p of sortedPages) {
-      if (state.cancelRequested) break;
-      const prefix = `Page ${p} (${completed + 1}/${sortedPages.length})`;
-      updateProgress(
-        `${prefix} — Rendering PDF page...`,
-        Math.round((completed / sortedPages.length) * 100)
-      );
-
-      const pageCanvas = await renderPageForOcr(p, null);
-      if (state.cancelRequested) break;
-
-      const result = await recognizeCanvasWithActiveEngine(pageCanvas, prefix);
-      if (result.cancelled) break;
-
-      state.pageResults.set(p, {
-        page: p,
-        text: result.text,
-        words: result.words,
-        hasWordBoxes: result.hasWordBoxes,
-        engineLabel: result.engineLabel,
-        imageCanvas: pageCanvas
+    // Serialize PDF.js page renders (PDF.js page.render is safest one-at-a-time on the main thread,
+    // while taking only ~25ms/page, so it keeps all N Tesseract Web Workers saturated at 100%!)
+    let renderChain = Promise.resolve();
+    const renderQueuePage = (pageNum) => {
+      const job = renderChain.then(() => {
+        if (state.cancelRequested) return null;
+        return renderPageForOcr(pageNum, { returnDomCanvas: false });
       });
+      renderChain = job.catch(() => {});
+      return job;
+    };
 
-      completed++;
-      renderPageList();
+    // Lookahead buffer: stay up to `poolSize` pages ahead in rendering so workers never wait
+    const preRendered = new Map();
+    let nextRenderIdx = 0;
+    const fillLookahead = () => {
+      while (
+        !state.cancelRequested &&
+        nextRenderIdx < total &&
+        preRendered.size < poolSize * 2
+      ) {
+        const p = sortedPages[nextRenderIdx++];
+        preRendered.set(p, renderQueuePage(p));
+      }
+    };
+    fillLookahead();
+
+    let nextJobIdx = 0;
+    let lastUiRenderAt = 0;
+
+    // Periodic progress pulse via Worker progress map (lightweight, only updates text)
+    const progressTimer = setInterval(refreshBatchProgress, 350);
+
+    try {
+      const workerLoop = async (worker, workerIdx) => {
+        while (!state.cancelRequested) {
+          const myIdx = nextJobIdx++;
+          if (myIdx >= total) break;
+
+          const pageNum = sortedPages[myIdx];
+          fillLookahead();
+
+          const blobPromise = preRendered.get(pageNum) || renderQueuePage(pageNum);
+          preRendered.delete(pageNum);
+
+          const pageBlob = await blobPromise;
+          if (state.cancelRequested || !pageBlob) break;
+
+          state.workerProgress.set(workerIdx, 0);
+          // Skip heavy { blocks: true } during batch OCR — much faster & lower memory!
+          const ret = await worker.recognize(pageBlob);
+          state.workerProgress.set(workerIdx, 0);
+
+          if (state.cancelRequested) break;
+
+          const text = (ret.data?.text || '').trim();
+          const words = textToWords(text);
+
+          state.pageResults.set(pageNum, {
+            page: pageNum,
+            text,
+            words
+          });
+
+          completed++;
+          refreshBatchProgress();
+
+          // Throttle DOM card redraws slightly on large PDFs so workers stay at max throughput
+          const now = performance.now();
+          if (completed === total || completed <= 3 || now - lastUiRenderAt > 600) {
+            lastUiRenderAt = now;
+            renderPageList();
+            renderMultiPageResults(sortedPages, titleLabel);
+          }
+        }
+      };
+
+      await Promise.all(workers.map((w, idx) => workerLoop(w, idx)));
+    } finally {
+      clearInterval(progressTimer);
+    }
+
+    // Final UI render in exact page order
+    renderPageList();
+    if (completed > 0) {
       renderMultiPageResults(sortedPages, titleLabel);
     }
 
+    const totalSec = (performance.now() - startedAt) / 1000;
     if (state.cancelRequested) {
-      showToast(`Cancelled after ${completed} page(s)`);
+      showToast(`Cancelled after ${completed}/${total} page(s)`);
+      document.title = DEFAULT_TITLE;
     } else {
-      showToast(`Finished OCR for ${completed} page${completed === 1 ? '' : 's'}`);
+      showToast(
+        `Finished ${completed} page${completed === 1 ? '' : 's'} in ${formatDuration(totalSec)} (${poolSize} worker${poolSize === 1 ? '' : 's'})`
+      );
+      document.title = document.visibilityState === 'hidden' ? `✓ OCR Done (${completed}p) — ArabOCR PDF` : DEFAULT_TITLE;
     }
   } catch (err) {
-    if (err.message === 'FALCON_NOT_DOWNLOADED') {
-      openModelsModal();
-    } else if (!state.cancelRequested) {
+    if (!state.cancelRequested) {
       console.error('Multi-page OCR failed:', err);
-      showToast(err.message || 'OCR failed');
+      showToast('OCR failed — check console for details');
     } else {
       showToast('OCR cancelled');
     }
+    document.title = DEFAULT_TITLE;
   } finally {
-    activeProgressPrefix = '';
+    await releaseBackgroundKeepAlive();
     setOcrRunning(false);
+    refreshOfflineModalState();
   }
 }
 
@@ -1322,7 +1492,6 @@ function selectWordIndex(idx, extendRange = false) {
 
   if (useRange && we.anchorIndex >= 0 && we.anchorIndex < we.words.length) {
     if (state.rangeSelectMode && we.selStart !== we.selEnd) {
-      // Starting a fresh touch range from the newly tapped word
       we.selStart = idx;
       we.selEnd = idx;
       we.anchorIndex = idx;
@@ -1742,13 +1911,23 @@ function renderMultiPageResults(pageNumbers = lastMultiPageNumbers, titleLabel =
     btnWords.className = 'btn btn-accent btn-xs';
     btnWords.textContent = 'Edit Words';
     btnWords.title = 'Open this page in the word-by-word editor & trimmer';
-    btnWords.addEventListener('click', () => {
+    btnWords.addEventListener('click', async () => {
+      // Render a lightweight preview on demand so batch OCR doesn't bloat RAM
+      let previewCanvas = null;
+      try {
+        previewCanvas = await renderPageForOcr(entry.page, {
+          returnDomCanvas: true,
+          scaleOverride: 1.1
+        });
+      } catch {
+        previewCanvas = null;
+      }
       openWordEditor({
-        sourceLabel: `Page ${entry.page} · ${entry.engineLabel || 'OCR'}`,
+        sourceLabel: `Page ${entry.page} — Word Editor`,
         sourcePage: entry.page,
         isCrop: false,
-        hasWordBoxes: !!entry.hasWordBoxes,
-        cropCanvas: entry.imageCanvas,
+        hasWordBoxes: false,
+        cropCanvas: previewCanvas,
         words: entry.words
       });
     });
@@ -1819,16 +1998,34 @@ async function handleLoadSamplePdf() {
 
 el.btnSamplePdf.addEventListener('click', handleLoadSamplePdf);
 el.btnSamplePdfEmpty.addEventListener('click', handleLoadSamplePdf);
-el.btnOpenModelsEmpty.addEventListener('click', openModelsModal);
+el.btnOpenOfflineEmpty.addEventListener('click', openOfflineModal);
 
-// Engine switching
-el.selectEngine.addEventListener('change', () => {
-  state.engine = el.selectEngine.value;
-  localStorage.setItem('arabocr-engine', state.engine);
-  updateFalconEngineUI();
-  if (state.engine === 'falcon' && !state.falconCached) {
-    showToast('Falcon-OCR selected — download the local ONNX model to run offline');
-  }
+// Keep topbar & modal settings synced
+function syncSettingsFromToolbar() {
+  el.selectWorkersModal.value = el.selectWorkers.value;
+  el.selectOcrScaleModal.value = el.selectOcrScale.value;
+  el.chkEnhanceModal.checked = el.chkEnhance.checked;
+  localStorage.setItem('arabocr-workers', el.selectWorkers.value);
+  localStorage.setItem('arabocr-scale', el.selectOcrScale.value);
+  localStorage.setItem('arabocr-enhance', el.chkEnhance.checked ? '1' : '0');
+}
+
+function syncSettingsFromModal() {
+  el.selectWorkers.value = el.selectWorkersModal.value;
+  el.selectOcrScale.value = el.selectOcrScaleModal.value;
+  el.chkEnhance.checked = el.chkEnhanceModal.checked;
+  localStorage.setItem('arabocr-workers', el.selectWorkers.value);
+  localStorage.setItem('arabocr-scale', el.selectOcrScale.value);
+  localStorage.setItem('arabocr-enhance', el.chkEnhance.checked ? '1' : '0');
+  localStorage.setItem('arabocr-bg-keepalive', el.chkBgKeepalive.checked ? '1' : '0');
+  refreshOfflineModalState();
+}
+
+[el.selectWorkers, el.selectOcrScale, el.chkEnhance].forEach((node) => {
+  node.addEventListener('change', syncSettingsFromToolbar);
+});
+[el.selectWorkersModal, el.selectOcrScaleModal, el.chkEnhanceModal, el.chkBgKeepalive].forEach((node) => {
+  node.addEventListener('change', syncSettingsFromModal);
 });
 
 // Tablet drawer & mobile bottom tab bar
@@ -1840,65 +2037,13 @@ el.mobileTabBar.querySelectorAll('.mobile-tab-btn').forEach((btn) => {
   btn.addEventListener('click', () => setMobileTab(btn.dataset.tab));
 });
 
-// Models & Offline Modal
-el.btnOpenModels.addEventListener('click', openModelsModal);
-el.btnCloseModels.addEventListener('click', closeModelsModal);
-el.modelsModal.addEventListener('click', (e) => {
-  if (e.target === el.modelsModal) closeModelsModal();
+// Offline & Speed Modal
+el.btnOpenOffline.addEventListener('click', openOfflineModal);
+el.btnCloseOffline.addEventListener('click', closeOfflineModal);
+el.offlineModal.addEventListener('click', (e) => {
+  if (e.target === el.offlineModal) closeOfflineModal();
 });
-el.btnBannerDownloadFalcon.addEventListener('click', openModelsModal);
-
-el.btnDownloadFalcon.addEventListener('click', () => handleDownloadFalcon());
-el.btnCancelFalconDl.addEventListener('click', cancelFalconDownload);
-el.btnUseFalcon.addEventListener('click', () => {
-  state.engine = 'falcon';
-  localStorage.setItem('arabocr-engine', 'falcon');
-  updateFalconEngineUI();
-  closeModelsModal();
-  showToast('Switched OCR engine to Local Falcon-OCR');
-});
-el.btnDeleteFalcon.addEventListener('click', async () => {
-  await deleteCachedFalconModel();
-  showToast('Deleted local Falcon-OCR model from browser storage');
-  await refreshModelsModalState();
-});
-
-el.btnDownloadCustomFalcon.addEventListener('click', () => {
-  const repo = el.inputCustomRepo.value.trim();
-  const onnxFile = el.inputCustomOnnxFile.value.trim() || 'falcon_ocr_kv_token_q8.onnx';
-  if (!repo) {
-    showToast('Enter a Hugging Face repo ID first');
-    return;
-  }
-  handleDownloadFalcon({ repo, onnxFile, label: `Custom: ${repo}` });
-});
-
-el.btnImportLocalFalcon.addEventListener('click', async () => {
-  const onnxFile = el.inputLocalOnnx.files?.[0];
-  const configFile = el.inputLocalConfig.files?.[0];
-  const tokenizerFile = el.inputLocalTokenizer.files?.[0];
-  try {
-    el.btnImportLocalFalcon.disabled = true;
-    await importLocalFalconFiles({ onnxFile, configFile, tokenizerFile });
-    showToast('Imported local Falcon ONNX files into browser offline storage!');
-    await refreshModelsModalState();
-  } catch (err) {
-    showToast(err.message);
-  } finally {
-    el.btnImportLocalFalcon.disabled = false;
-  }
-});
-
 el.btnPrecacheTesseract.addEventListener('click', handlePrecacheTesseractArabic);
-
-// Save Falcon settings
-[el.selectFalconBackend, el.selectFalconMaxDim, el.selectFalconMaxTokens].forEach((sel) => {
-  sel.addEventListener('change', () => {
-    localStorage.setItem('arabocr-falcon-backend', el.selectFalconBackend.value);
-    localStorage.setItem('arabocr-falcon-maxdim', el.selectFalconMaxDim.value);
-    localStorage.setItem('arabocr-falcon-maxtokens', el.selectFalconMaxTokens.value);
-  });
-});
 
 // PWA Install Prompt
 window.addEventListener('beforeinstallprompt', (e) => {
@@ -1929,7 +2074,7 @@ window.addEventListener('online', () => {
 });
 window.addEventListener('offline', () => {
   updateNetworkStatus();
-  showToast('Offline mode — cached PDFs & local OCR models still work');
+  showToast('Offline mode — cached PDFs & Tesseract Arabic still work');
 });
 
 // Drag-and-drop PDF on viewer
@@ -2113,6 +2258,7 @@ el.btnToggleCombined.addEventListener('click', () => {
 });
 
 el.btnCopyAll.addEventListener('click', () => copyToClipboard(getCombinedPagesText()));
+
 el.btnSaveAll.addEventListener('click', () => {
   const base = sanitizeBaseName(state.pdfName);
   downloadTextFile(`${base}-ocr.txt`, getCombinedPagesText());
@@ -2121,8 +2267,8 @@ el.btnSaveAll.addEventListener('click', () => {
 // Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (!el.modelsModal.classList.contains('hidden')) {
-      closeModelsModal();
+    if (!el.offlineModal.classList.contains('hidden')) {
+      closeOfflineModal();
     } else if (state.selectMode) {
       setSelectMode(false);
     }
@@ -2131,32 +2277,44 @@ window.addEventListener('keydown', (e) => {
 
 // ---------- Boot ----------
 async function init() {
-  // Restore preferences with sensible device-aware defaults
-  const savedEngine = localStorage.getItem('arabocr-engine');
-  if (savedEngine === 'tesseract' || savedEngine === 'falcon') {
-    state.engine = savedEngine;
+  // Clean up any leftover Falcon-OCR cache/metadata from earlier builds
+  try {
+    localStorage.removeItem('arabocr-falcon-model-meta-v1');
+    localStorage.removeItem('arabocr-engine');
+    localStorage.removeItem('arabocr-falcon-backend');
+    localStorage.removeItem('arabocr-falcon-maxdim');
+    localStorage.removeItem('arabocr-falcon-maxtokens');
+    if (typeof caches !== 'undefined') {
+      caches.delete('arabocr-models-v1').catch(() => {});
+    }
+  } catch {
+    // ignore
   }
 
-  const savedBackend = localStorage.getItem('arabocr-falcon-backend');
-  if (savedBackend) el.selectFalconBackend.value = savedBackend;
-
-  const savedMaxDim = localStorage.getItem('arabocr-falcon-maxdim');
-  if (savedMaxDim) {
-    el.selectFalconMaxDim.value = savedMaxDim;
-  } else if (isMobileViewport()) {
-    el.selectFalconMaxDim.value = '448';
-  } else if (window.innerWidth < 1140) {
-    el.selectFalconMaxDim.value = '672';
-  } else {
-    el.selectFalconMaxDim.value = '896';
+  // Restore user preferences
+  const savedWorkers = localStorage.getItem('arabocr-workers');
+  if (savedWorkers) {
+    el.selectWorkers.value = savedWorkers;
+    el.selectWorkersModal.value = savedWorkers;
   }
-
-  const savedMaxTokens = localStorage.getItem('arabocr-falcon-maxtokens');
-  if (savedMaxTokens) el.selectFalconMaxTokens.value = savedMaxTokens;
+  const savedScale = localStorage.getItem('arabocr-scale');
+  if (savedScale) {
+    el.selectOcrScale.value = savedScale;
+    el.selectOcrScaleModal.value = savedScale;
+  }
+  const savedEnhance = localStorage.getItem('arabocr-enhance');
+  if (savedEnhance === '1') {
+    el.chkEnhance.checked = true;
+    el.chkEnhanceModal.checked = true;
+  }
+  const savedKeepAlive = localStorage.getItem('arabocr-bg-keepalive');
+  if (savedKeepAlive === '0') {
+    el.chkBgKeepalive.checked = false;
+  }
 
   updateNetworkStatus();
   registerServiceWorker();
-  await refreshModelsModalState();
+  await refreshOfflineModalState();
 }
 
 init();
