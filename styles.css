@@ -502,7 +502,7 @@ html, body {
 }
 
 .viewer-pane.drag-over::after {
-  content: "Drop PDF to open";
+  content: "Drop PDF or images to open";
   position: absolute;
   inset: 14px;
   border: 2px dashed var(--accent);

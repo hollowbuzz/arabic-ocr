@@ -1,5 +1,5 @@
-const APP_CACHE = 'arabocr-shell-v3';
-const RUNTIME_CACHE = 'arabocr-runtime-v3';
+const APP_CACHE = 'arabocr-shell-v4';
+const RUNTIME_CACHE = 'arabocr-runtime-v4';
 
 const APP_SHELL_URLS = [
   './',

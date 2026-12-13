@@ -12,6 +12,9 @@ Live demo: [https://hollowbuzz.github.io/arabic-ocr/](https://hollowbuzz.github.
   - Uses offscreen rendering (`OffscreenCanvas` → JPEG Blob), a render lookahead queue, lightweight plain-text mode for batch pages, and live `pages/sec` + ETA progress.
 - **Keeps Running When You Switch Tabs or Windows**:
   - Uses a silent Web Audio keep-alive, Web Locks (`navigator.locks`), Screen Wake Lock, and zero `requestAnimationFrame` pipeline dependencies during active OCR so browsers don't pause work in background tabs, with live progress in the browser tab title.
+- **PDFs & Images Supported**:
+  - Open any PDF, select **one or multiple images** (`PNG`, `JPG`, `WebP`, `GIF`, `BMP`, `AVIF`), drag-and-drop them onto the viewer, or paste screenshots directly from clipboard (`Cmd+V` / `Ctrl+V`).
+  - Multiple images open as a multi-page set so you can browse, check specific images, run parallel OCR across all of them, or crop any region of any image.
 - **Three OCR Modes**:
   1. **Whole PDF**: Parallel OCR across every page with Cancel support.
   2. **Selected Pages**: Check pages in the sidebar or enter ranges (`1, 3-5`).

@@ -8,7 +8,9 @@ const DEFAULT_TITLE = 'ArabOCR PDF — Fast Offline Arabic PDF Reader & Tesserac
 
 // ---------- Application State ----------
 const state = {
+  docType: null, // 'pdf' | 'images'
   pdfDoc: null,
+  imagePages: [], // [{ img, width, height, name, url }]
   pdfName: '',
   currentPage: 1,
   numPages: 0,
@@ -286,7 +288,9 @@ function downloadTextFile(filename, text) {
 }
 
 function sanitizeBaseName(name) {
-  return (name || 'document').replace(/\.pdf$/i, '').replace(/[^\w\u0600-\u06FF-]+/g, '_');
+  return (name || 'document')
+    .replace(/\.(pdf|png|jpe?g|webp|gif|bmp|avif)$/i, '')
+    .replace(/[^\w\u0600-\u06FF-]+/g, '_');
 }
 
 function parsePageRange(input, maxPage) {
@@ -459,7 +463,7 @@ function setMobileTab(tab) {
   if (tab === 'ocr') {
     el.mobileOcrPill.classList.add('hidden');
   }
-  if (tab === 'viewer' && state.pdfDoc && state.pageViewportSize.width === 0) {
+  if (tab === 'viewer' && hasDocument() && state.pageViewportSize.width === 0) {
     fitZoomToWidth();
   }
 }
@@ -564,13 +568,138 @@ async function handlePrecacheTesseractArabic() {
   }
 }
 
-// ---------- PDF Loading & Rendering ----------
+// ---------- PDF & Image Loading & Rendering ----------
+function hasDocument() {
+  return Boolean(state.pdfDoc || state.imagePages.length > 0);
+}
+
+function revokeImagePages() {
+  for (const item of state.imagePages) {
+    if (item.url) URL.revokeObjectURL(item.url);
+  }
+  state.imagePages = [];
+}
+
+function isPdfFile(file) {
+  return file && (file.type === 'application/pdf' || /\.pdf$/i.test(file.name || ''));
+}
+
+function isImageFile(file) {
+  return (
+    file &&
+    (file.type.startsWith('image/') ||
+      /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name || ''))
+  );
+}
+
+function loadImageElement(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      resolve({
+        img,
+        width: img.naturalWidth || img.width,
+        height: img.naturalHeight || img.height,
+        name: file.name || 'pasted-image.png',
+        url
+      });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error(`Could not decode image "${file.name}"`));
+    };
+    img.src = url;
+  });
+}
+
+function updateOcrAllButtonLabel() {
+  if (state.docType === 'images') {
+    el.btnOcrAll.textContent = state.numPages === 1 ? 'OCR Full Image' : 'OCR All Images';
+  } else {
+    el.btnOcrAll.textContent = 'OCR Whole PDF';
+  }
+}
+
+async function handleIncomingFiles(fileList) {
+  const files = Array.from(fileList || []).filter(Boolean);
+  if (!files.length) return;
+
+  const pdfFile = files.find(isPdfFile);
+  const imageFiles = files.filter(isImageFile);
+
+  if (pdfFile) {
+    const buf = await pdfFile.arrayBuffer();
+    await loadPdfData(new Uint8Array(buf), pdfFile.name);
+    return;
+  }
+
+  if (imageFiles.length > 0) {
+    await loadImageFiles(imageFiles);
+    return;
+  }
+
+  showToast('Please choose a PDF or image file (PNG, JPG, WebP)');
+}
+
+async function loadImageFiles(files) {
+  try {
+    showToast(`Loading ${files.length === 1 ? files[0].name : `${files.length} images`}...`);
+    const loaded = [];
+    for (const file of files) {
+      loaded.push(await loadImageElement(file));
+    }
+    if (!loaded.length) return;
+
+    revokeImagePages();
+    state.docType = 'images';
+    state.pdfDoc = null;
+    state.imagePages = loaded;
+    state.numPages = loaded.length;
+    state.pdfName = loaded.length === 1 ? loaded[0].name : `${loaded.length} images`;
+    state.currentPage = 1;
+    state.selectedPages = new Set(Array.from({ length: loaded.length }, (_, i) => i + 1));
+    state.selectionRect = null;
+    state.pageResults.clear();
+
+    el.docName.textContent = state.pdfName;
+    el.totalPages.textContent = String(state.numPages);
+    el.inputPageNum.max = String(state.numPages);
+    el.inputPageNum.value = '1';
+
+    el.dropEmptyState.classList.add('hidden');
+    el.canvasScroll.classList.remove('hidden');
+
+    setPdfControlsEnabled(true);
+    updateOcrAllButtonLabel();
+    setSelectMode(false);
+    clearSelectionBoxUI();
+    renderPageList();
+    updateSelectedPagesUI();
+    showIdleOcrState();
+
+    if (isMobileViewport()) setMobileTab('viewer');
+
+    await fitZoomToWidth();
+    showToast(
+      loaded.length === 1
+        ? `Loaded image "${loaded[0].name}"`
+        : `Loaded ${loaded.length} images`
+    );
+  } catch (err) {
+    console.error('Failed to load image(s):', err);
+    showToast('Could not open image file');
+  }
+}
+
 async function loadPdfData(uint8Array, fileName) {
   try {
     showToast(`Loading ${fileName}...`);
     const loadingTask = pdfjsLib.getDocument({ data: uint8Array });
     const pdfDoc = await loadingTask.promise;
 
+    revokeImagePages();
+    state.docType = 'pdf';
     state.pdfDoc = pdfDoc;
     state.pdfName = fileName;
     state.numPages = pdfDoc.numPages;
@@ -588,6 +717,7 @@ async function loadPdfData(uint8Array, fileName) {
     el.canvasScroll.classList.remove('hidden');
 
     setPdfControlsEnabled(true);
+    updateOcrAllButtonLabel();
     setSelectMode(false);
     clearSelectionBoxUI();
     renderPageList();
@@ -628,7 +758,7 @@ function setPdfControlsEnabled(enabled) {
 }
 
 async function renderCurrentPage() {
-  if (!state.pdfDoc) return;
+  if (!hasDocument()) return;
 
   if (state.renderTask) {
     try {
@@ -636,34 +766,58 @@ async function renderCurrentPage() {
     } catch {
       // ignore
     }
+    state.renderTask = null;
   }
 
-  const page = await state.pdfDoc.getPage(state.currentPage);
-  const viewport = page.getViewport({ scale: state.zoom });
   const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
 
-  el.pdfCanvas.width = Math.floor(viewport.width * dpr);
-  el.pdfCanvas.height = Math.floor(viewport.height * dpr);
-  el.pdfCanvas.style.width = `${viewport.width}px`;
-  el.pdfCanvas.style.height = `${viewport.height}px`;
+  if (state.docType === 'images') {
+    const entry = state.imagePages[state.currentPage - 1];
+    if (!entry) return;
+    const viewW = Math.max(1, Math.round(entry.width * state.zoom));
+    const viewH = Math.max(1, Math.round(entry.height * state.zoom));
 
-  state.pageViewportSize = { width: viewport.width, height: viewport.height };
+    el.pdfCanvas.width = Math.floor(viewW * dpr);
+    el.pdfCanvas.height = Math.floor(viewH * dpr);
+    el.pdfCanvas.style.width = `${viewW}px`;
+    el.pdfCanvas.style.height = `${viewH}px`;
 
-  const ctx = el.pdfCanvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, viewport.width, viewport.height);
+    state.pageViewportSize = { width: viewW, height: viewH };
 
-  const renderTask = page.render({ canvasContext: ctx, viewport });
-  state.renderTask = renderTask;
+    const ctx = el.pdfCanvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, viewW, viewH);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(entry.img, 0, 0, viewW, viewH);
+  } else {
+    const page = await state.pdfDoc.getPage(state.currentPage);
+    const viewport = page.getViewport({ scale: state.zoom });
 
-  try {
-    await renderTask.promise;
-  } catch (err) {
-    if (err?.name !== 'RenderingCancelledException') {
-      console.error('Render error:', err);
+    el.pdfCanvas.width = Math.floor(viewport.width * dpr);
+    el.pdfCanvas.height = Math.floor(viewport.height * dpr);
+    el.pdfCanvas.style.width = `${viewport.width}px`;
+    el.pdfCanvas.style.height = `${viewport.height}px`;
+
+    state.pageViewportSize = { width: viewport.width, height: viewport.height };
+
+    const ctx = el.pdfCanvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, viewport.width, viewport.height);
+
+    const renderTask = page.render({ canvasContext: ctx, viewport });
+    state.renderTask = renderTask;
+
+    try {
+      await renderTask.promise;
+    } catch (err) {
+      if (err?.name !== 'RenderingCancelledException') {
+        console.error('Render error:', err);
+      }
+      return;
     }
-    return;
   }
 
   el.inputPageNum.value = String(state.currentPage);
@@ -676,18 +830,26 @@ async function renderCurrentPage() {
 }
 
 async function fitZoomToWidth() {
-  if (!state.pdfDoc) return;
-  const page = await state.pdfDoc.getPage(state.currentPage);
-  const baseViewport = page.getViewport({ scale: 1 });
+  if (!hasDocument()) return;
+  let baseWidth = 600;
+  if (state.docType === 'images') {
+    const entry = state.imagePages[state.currentPage - 1];
+    if (!entry) return;
+    baseWidth = entry.width;
+  } else {
+    const page = await state.pdfDoc.getPage(state.currentPage);
+    baseWidth = page.getViewport({ scale: 1 }).width;
+  }
+
   const scrollWidth = el.canvasScroll.clientWidth || window.innerWidth;
   const pad = isMobileViewport() ? 22 : 44;
   const availableWidth = Math.max(260, scrollWidth - pad);
-  state.zoom = Math.min(2.2, Math.max(0.4, availableWidth / baseViewport.width));
+  state.zoom = Math.min(2.5, Math.max(0.15, availableWidth / baseWidth));
   await renderCurrentPage();
 }
 
 async function goToPage(pageNum) {
-  if (!state.pdfDoc) return;
+  if (!hasDocument()) return;
   const clamped = Math.max(1, Math.min(state.numPages, pageNum));
   if (clamped === state.currentPage && state.pageViewportSize.width > 0) return;
   state.currentPage = clamped;
@@ -715,7 +877,16 @@ function renderPageList() {
 
     const label = document.createElement('span');
     label.className = 'page-item-label';
-    label.textContent = `Page ${p}`;
+    if (state.docType === 'images') {
+      const imgEntry = state.imagePages[p - 1];
+      label.textContent = `${p}. ${imgEntry?.name || `Image ${p}`}`;
+      label.title = imgEntry?.name || `Image ${p}`;
+      label.style.overflow = 'hidden';
+      label.style.textOverflow = 'ellipsis';
+      label.style.whiteSpace = 'nowrap';
+    } else {
+      label.textContent = `Page ${p}`;
+    }
 
     item.appendChild(checkbox);
     item.appendChild(label);
@@ -808,7 +979,7 @@ function getRelativeOverlayPoint(event) {
 }
 
 el.selectionOverlay.addEventListener('pointerdown', (e) => {
-  if (!state.selectMode || !state.pdfDoc) return;
+  if (!state.selectMode || !hasDocument()) return;
   if (e.target.closest('#selection-floating-bar')) return;
 
   e.preventDefault();
@@ -898,39 +1069,98 @@ async function canvasToBlobFast(canvas, mime = 'image/jpeg', quality = 0.94) {
  * so pages render fast off-DOM and transfer cleanly to background Tesseract workers.
  */
 async function renderPageForOcr(pageNum, { cropRect = null, returnDomCanvas = false, scaleOverride = null } = {}) {
-  const ocrScale = scaleOverride || parseFloat(el.selectOcrScale.value) || 2;
-  const page = await state.pdfDoc.getPage(pageNum);
-  const viewport = page.getViewport({ scale: ocrScale });
+  let targetCanvas = null;
 
-  const fullW = Math.ceil(viewport.width);
-  const fullH = Math.ceil(viewport.height);
-  const fullCanvas = returnDomCanvas
-    ? Object.assign(document.createElement('canvas'), { width: fullW, height: fullH })
-    : createOffscreenOrDomCanvas(fullW, fullH);
+  if (state.docType === 'images') {
+    const entry = state.imagePages[pageNum - 1];
+    if (!entry) throw new Error(`Image ${pageNum} not found`);
 
-  const fullCtx = fullCanvas.getContext('2d', { willReadFrequently: el.chkEnhance.checked });
-  fullCtx.fillStyle = '#ffffff';
-  fullCtx.fillRect(0, 0, fullW, fullH);
+    const imgW = entry.width;
+    const imgH = entry.height;
 
-  await page.render({ canvasContext: fullCtx, viewport }).promise;
+    if (cropRect) {
+      const sx = Math.max(0, Math.floor(cropRect.nx * imgW));
+      const sy = Math.max(0, Math.floor(cropRect.ny * imgH));
+      const sw = Math.max(8, Math.min(imgW - sx, Math.ceil(cropRect.nw * imgW)));
+      const sh = Math.max(8, Math.min(imgH - sy, Math.ceil(cropRect.nh * imgH)));
 
-  let targetCanvas = fullCanvas;
+      // Gently upscale small screenshot crops so Arabic letters & dots are crisp for Tesseract
+      const cropUpscale = Math.max(sw, sh) < 900 ? 2 : 1;
+      const dstW = Math.round(sw * cropUpscale);
+      const dstH = Math.round(sh * cropUpscale);
+      const pad = 18;
 
-  if (cropRect) {
-    const sx = Math.max(0, Math.floor(cropRect.nx * fullW));
-    const sy = Math.max(0, Math.floor(cropRect.ny * fullH));
-    const sw = Math.max(10, Math.min(fullW - sx, Math.ceil(cropRect.nw * fullW)));
-    const sh = Math.max(10, Math.min(fullH - sy, Math.ceil(cropRect.nh * fullH)));
+      const cropCanvas = document.createElement('canvas');
+      cropCanvas.width = dstW + pad * 2;
+      cropCanvas.height = dstH + pad * 2;
+      const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: el.chkEnhance.checked });
+      cropCtx.fillStyle = '#ffffff';
+      cropCtx.fillRect(0, 0, cropCanvas.width, cropCanvas.height);
+      cropCtx.imageSmoothingEnabled = true;
+      cropCtx.imageSmoothingQuality = 'high';
+      cropCtx.drawImage(entry.img, sx, sy, sw, sh, pad, pad, dstW, dstH);
+      targetCanvas = cropCanvas;
+    } else {
+      // Cap huge phone photos (~12MP+) for fast OCR while gently upscaling small screenshots
+      const maxEdge = Math.max(imgW, imgH);
+      let scale = 1;
+      if (scaleOverride && scaleOverride < 1.5) {
+        scale = Math.min(1, 900 / maxEdge);
+      } else if (maxEdge > 2600) {
+        scale = 2600 / maxEdge;
+      } else if (maxEdge < 1000) {
+        scale = Math.min(2, 1400 / maxEdge);
+      }
 
-    const pad = 18;
-    const cropCanvas = document.createElement('canvas');
-    cropCanvas.width = sw + pad * 2;
-    cropCanvas.height = sh + pad * 2;
-    const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: el.chkEnhance.checked });
-    cropCtx.fillStyle = '#ffffff';
-    cropCtx.fillRect(0, 0, cropCanvas.width, cropCanvas.height);
-    cropCtx.drawImage(fullCanvas, sx, sy, sw, sh, pad, pad, sw, sh);
-    targetCanvas = cropCanvas;
+      const dstW = Math.max(1, Math.round(imgW * scale));
+      const dstH = Math.max(1, Math.round(imgH * scale));
+      const pad = 12;
+      const canvas = returnDomCanvas
+        ? Object.assign(document.createElement('canvas'), { width: dstW + pad * 2, height: dstH + pad * 2 })
+        : createOffscreenOrDomCanvas(dstW + pad * 2, dstH + pad * 2);
+      const ctx = canvas.getContext('2d', { willReadFrequently: el.chkEnhance.checked });
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(entry.img, 0, 0, imgW, imgH, pad, pad, dstW, dstH);
+      targetCanvas = canvas;
+    }
+  } else {
+    const ocrScale = scaleOverride || parseFloat(el.selectOcrScale.value) || 2;
+    const page = await state.pdfDoc.getPage(pageNum);
+    const viewport = page.getViewport({ scale: ocrScale });
+
+    const fullW = Math.ceil(viewport.width);
+    const fullH = Math.ceil(viewport.height);
+    const fullCanvas = returnDomCanvas
+      ? Object.assign(document.createElement('canvas'), { width: fullW, height: fullH })
+      : createOffscreenOrDomCanvas(fullW, fullH);
+
+    const fullCtx = fullCanvas.getContext('2d', { willReadFrequently: el.chkEnhance.checked });
+    fullCtx.fillStyle = '#ffffff';
+    fullCtx.fillRect(0, 0, fullW, fullH);
+
+    await page.render({ canvasContext: fullCtx, viewport }).promise;
+
+    targetCanvas = fullCanvas;
+
+    if (cropRect) {
+      const sx = Math.max(0, Math.floor(cropRect.nx * fullW));
+      const sy = Math.max(0, Math.floor(cropRect.ny * fullH));
+      const sw = Math.max(10, Math.min(fullW - sx, Math.ceil(cropRect.nw * fullW)));
+      const sh = Math.max(10, Math.min(fullH - sy, Math.ceil(cropRect.nh * fullH)));
+
+      const pad = 18;
+      const cropCanvas = document.createElement('canvas');
+      cropCanvas.width = sw + pad * 2;
+      cropCanvas.height = sh + pad * 2;
+      const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: el.chkEnhance.checked });
+      cropCtx.fillStyle = '#ffffff';
+      cropCtx.fillRect(0, 0, cropCanvas.width, cropCanvas.height);
+      cropCtx.drawImage(fullCanvas, sx, sy, sw, sh, pad, pad, sw, sh);
+      targetCanvas = cropCanvas;
+    }
   }
 
   if (el.chkEnhance.checked) {
@@ -1120,9 +1350,9 @@ function setOcrRunning(running) {
     el.ocrProgressMeta.textContent = '';
     singleRunLogger = null;
   }
-  el.btnOcrSelection.disabled = running || !state.pdfDoc;
-  el.btnOcrPages.disabled = running || !state.pdfDoc;
-  el.btnOcrAll.disabled = running || !state.pdfDoc;
+  el.btnOcrSelection.disabled = running || !hasDocument();
+  el.btnOcrPages.disabled = running || !hasDocument();
+  el.btnOcrAll.disabled = running || !hasDocument();
   el.btnRerunCrop.disabled = running;
 }
 
@@ -1143,7 +1373,7 @@ async function cancelActiveOcr() {
 
 // ---------- Selection (Image Crop) OCR ----------
 async function runSelectionOcr(rect) {
-  if (!state.pdfDoc || state.isOcrRunning) return;
+  if (!hasDocument() || state.isOcrRunning) return;
   if (!rect) {
     setSelectMode(true);
     showToast('Drag a rectangle on the page to select text for OCR');
@@ -1211,7 +1441,7 @@ async function runSelectionOcr(rect) {
 
 // ---------- Fast Parallel Multi-Page & Whole-PDF OCR ----------
 async function runPagesOcr(pageNumbers, titleLabel) {
-  if (!state.pdfDoc || state.isOcrRunning || !pageNumbers.length) return;
+  if (!hasDocument() || state.isOcrRunning || !pageNumbers.length) return;
 
   const sortedPages = [...pageNumbers].sort((a, b) => a - b);
   const total = sortedPages.length;
@@ -1976,10 +2206,8 @@ function getCombinedPagesText() {
 
 // ---------- Event Wiring ----------
 el.pdfFileInput.addEventListener('change', async (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  const buf = await file.arrayBuffer();
-  await loadPdfData(new Uint8Array(buf), file.name);
+  if (!e.target.files?.length) return;
+  await handleIncomingFiles(e.target.files);
   el.pdfFileInput.value = '';
 });
 
@@ -2093,14 +2321,27 @@ window.addEventListener('offline', () => {
 });
 
 el.viewerPane.addEventListener('drop', async (e) => {
-  const file = e.dataTransfer?.files?.[0];
-  if (!file) return;
-  if (!file.type.includes('pdf') && !file.name.toLowerCase().endsWith('.pdf')) {
-    showToast('Please drop a valid .pdf file');
-    return;
+  if (!e.dataTransfer?.files?.length) return;
+  await handleIncomingFiles(e.dataTransfer.files);
+});
+
+// Paste image(s) directly from clipboard (Cmd+V / Ctrl+V)
+window.addEventListener('paste', async (e) => {
+  const activeTag = document.activeElement?.tagName;
+  if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+
+  const items = Array.from(e.clipboardData?.items || []);
+  const pastedImages = [];
+  for (const item of items) {
+    if (item.kind === 'file' && item.type.startsWith('image/')) {
+      const f = item.getAsFile();
+      if (f) pastedImages.push(f);
+    }
   }
-  const buf = await file.arrayBuffer();
-  await loadPdfData(new Uint8Array(buf), file.name);
+  if (pastedImages.length > 0) {
+    e.preventDefault();
+    await loadImageFiles(pastedImages);
+  }
 });
 
 // Viewer navigation & zoom
@@ -2135,7 +2376,7 @@ el.btnFloatingClear.addEventListener('click', () => {
 
 // Sidebar page selection controls
 el.btnApplyRange.addEventListener('click', () => {
-  if (!state.pdfDoc) return;
+  if (!hasDocument()) return;
   const parsed = parsePageRange(el.inputPageRange.value, state.numPages);
   if (parsed.size === 0) {
     showToast('Enter pages like 1, 3-5');
@@ -2181,7 +2422,13 @@ el.btnOcrPages.addEventListener('click', () => {
 
 el.btnOcrAll.addEventListener('click', () => {
   const all = Array.from({ length: state.numPages }, (_, i) => i + 1);
-  runPagesOcr(all, `Whole PDF (${all.length} pages)`);
+  const label =
+    state.docType === 'images'
+      ? all.length === 1
+        ? `Full Image (${state.pdfName})`
+        : `All Images (${all.length})`
+      : `Whole PDF (${all.length} pages)`;
+  runPagesOcr(all, label);
 });
 
 el.btnCancelOcr.addEventListener('click', cancelActiveOcr);

@@ -36,9 +36,9 @@
       </div>
 
       <div class="topbar-group file-group">
-        <label class="btn btn-primary" for="pdf-file-input">
-          <span>Open PDF</span>
-          <input id="pdf-file-input" type="file" accept="application/pdf" hidden />
+        <label class="btn btn-primary" for="pdf-file-input" title="Open a PDF or one/more images (PNG, JPG, WebP)">
+          <span>Open PDF / Image</span>
+          <input id="pdf-file-input" type="file" accept="application/pdf,image/*" multiple hidden />
         </label>
         <button id="btn-sample-pdf" class="btn btn-secondary" type="button" title="Generate a 3-page scanned Arabic PDF in the browser to test OCR immediately">
           Sample PDF
@@ -142,7 +142,7 @@
         </div>
 
         <div id="page-list" class="page-list">
-          <div class="empty-hint">Open a PDF to list pages.</div>
+          <div class="empty-hint">Open a PDF or images to list pages.</div>
         </div>
       </aside>
 
@@ -155,15 +155,15 @@
 
         <div id="drop-empty-state" class="empty-state">
           <div class="empty-card">
-            <div class="empty-icon">PDF</div>
-            <h2>Offline Arabic PDF Reader &amp; Parallel OCR</h2>
-            <p>Drop or open any PDF, or load a sample 3-page scanned Arabic PDF. Run fast parallel <strong>Tesseract.js</strong> OCR across whole PDFs, selected pages, or cropped page areas — even while working in another window.</p>
+            <div class="empty-icon">OCR</div>
+            <h2>Offline Arabic PDF &amp; Image OCR</h2>
+            <p>Drop, paste (<code>Ctrl/Cmd+V</code>), or open any <strong>PDF</strong> or <strong>images</strong> (PNG, JPG, WebP), or load a sample 3-page scanned Arabic PDF. Run fast parallel <strong>Tesseract.js</strong> OCR across whole documents, selected pages, or cropped regions.</p>
             <div class="empty-actions">
-              <label class="btn btn-primary" for="pdf-file-input">Choose PDF File</label>
+              <label class="btn btn-primary" for="pdf-file-input">Open PDF / Images</label>
               <button id="btn-sample-pdf-empty" class="btn btn-secondary" type="button">Load Sample Arabic PDF</button>
               <button id="btn-open-offline-empty" class="btn btn-accent" type="button">Offline &amp; Speed Setup</button>
             </div>
-            <p class="privacy-note">100% client-side PWA — documents never leave your device.</p>
+            <p class="privacy-note">100% client-side PWA — files never leave your device.</p>
           </div>
         </div>
 
