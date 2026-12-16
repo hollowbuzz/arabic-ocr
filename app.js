@@ -1,10 +1,20 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
 import { buildSampleArabicPdf } from './pdf-sample.js';
+import {
+  WARAQA_VARIANTS,
+  getWaraqaCacheStatus,
+  downloadWaraqaModels,
+  cancelWaraqaDownload,
+  deleteWaraqaCache,
+  ensureWaraqaPool,
+  terminateWaraqaPool,
+  getWaraqaPoolCount
+} from './waraqa-ocr.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc =
   'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
 
-const DEFAULT_TITLE = 'ArabOCR PDF — Fast Offline Arabic PDF Reader & Tesseract.js OCR';
+const DEFAULT_TITLE = 'ArabOCR PDF — Offline Arabic PDF & Image OCR (Waraqa v1 + Tesseract.js)';
 
 // ---------- Application State ----------
 const state = {
@@ -18,7 +28,11 @@ const state = {
   renderTask: null,
   pageViewportSize: { width: 0, height: 0 },
 
-  // PWA & settings
+  // OCR engine & PWA settings
+  engine: 'waraqa', // 'waraqa' | 'tesseract'
+  waraqaVariant: 'v1-int8', // 'v1-int8' | 'v1'
+  waraqaCached: false,
+  waraqaDownloading: false,
   deferredInstallPrompt: null,
   swReady: false,
 
@@ -100,6 +114,10 @@ const el = {
   zoomLabel: document.getElementById('zoom-label'),
   btnToggleSelect: document.getElementById('btn-toggle-select'),
 
+  selectEngine: document.getElementById('select-engine'),
+  waraqaVariantField: document.getElementById('waraqa-variant-field'),
+  selectWaraqaVariant: document.getElementById('select-waraqa-variant'),
+  tesseractLangField: document.getElementById('tesseract-lang-field'),
   selectLang: document.getElementById('select-lang'),
   selectOcrScale: document.getElementById('select-ocr-scale'),
   selectWorkers: document.getElementById('select-workers'),
@@ -187,6 +205,15 @@ const el = {
   // Offline & Speed modal
   offlineModal: document.getElementById('offline-modal'),
   btnCloseOffline: document.getElementById('btn-close-offline'),
+  waraqaCacheBadge: document.getElementById('waraqa-cache-badge'),
+  selectWaraqaVariantModal: document.getElementById('select-waraqa-variant-modal'),
+  selectEngineModal: document.getElementById('select-engine-modal'),
+  waraqaDownloadProgress: document.getElementById('waraqa-download-progress'),
+  waraqaDlStatus: document.getElementById('waraqa-dl-status'),
+  waraqaDlBar: document.getElementById('waraqa-dl-bar'),
+  btnCancelWaraqaDl: document.getElementById('btn-cancel-waraqa-dl'),
+  btnDownloadWaraqa: document.getElementById('btn-download-waraqa'),
+  btnDeleteWaraqa: document.getElementById('btn-delete-waraqa'),
   cpuInfoText: document.getElementById('cpu-info-text'),
   poolStatusBadge: document.getElementById('pool-status-badge'),
   selectWorkersModal: document.getElementById('select-workers-modal'),
@@ -509,16 +536,48 @@ function updateTopStatusDot() {
   }
 }
 
+function updateEngineUI() {
+  const isWaraqa = state.engine === 'waraqa';
+  el.selectEngine.value = state.engine;
+  el.selectEngineModal.value = state.engine;
+  el.selectWaraqaVariant.value = state.waraqaVariant;
+  el.selectWaraqaVariantModal.value = state.waraqaVariant;
+  el.waraqaVariantField.classList.toggle('hidden', !isWaraqa);
+  el.tesseractLangField.classList.toggle('hidden', isWaraqa);
+}
+
 async function refreshOfflineModalState() {
   updateNetworkStatus();
+  updateEngineUI();
+
+  const waraqaStatus = await getWaraqaCacheStatus(state.waraqaVariant);
+  state.waraqaCached = waraqaStatus.cached;
+  const spec = WARAQA_VARIANTS[state.waraqaVariant] || WARAQA_VARIANTS['v1-int8'];
+
+  if (waraqaStatus.cached) {
+    el.waraqaCacheBadge.textContent = `Cached Offline · ${waraqaStatus.sizeMb} MB`;
+    el.waraqaCacheBadge.classList.add('success');
+    el.btnDownloadWaraqa.textContent = `Re-download ${spec.id} (~${Math.round(spec.approxMb)} MB)`;
+    el.btnDeleteWaraqa.classList.remove('hidden');
+  } else {
+    el.waraqaCacheBadge.textContent = 'Not Downloaded';
+    el.waraqaCacheBadge.classList.remove('success');
+    el.btnDownloadWaraqa.textContent = `Download Waraqa ${spec.id} (~${Math.round(spec.approxMb)} MB)`;
+    el.btnDeleteWaraqa.classList.toggle('hidden', waraqaStatus.sizeMb === 0);
+  }
 
   const cores = navigator.hardwareConcurrency || 4;
   const activeCount = getConfiguredWorkerCount();
   el.cpuInfoText.textContent = `${cores} logical CPU cores detected · Running up to ${activeCount} parallel worker${activeCount === 1 ? '' : 's'} for multi-page OCR.`;
-  el.poolStatusBadge.textContent =
-    state.workerPool.length > 0
-      ? `${state.workerPool.length} Warm (${state.poolLang})`
-      : `${activeCount}x Parallel Ready`;
+
+  const waraqaWarm = getWaraqaPoolCount();
+  if (state.engine === 'waraqa' && waraqaWarm > 0) {
+    el.poolStatusBadge.textContent = `${waraqaWarm} Waraqa Warm`;
+  } else if (state.engine === 'tesseract' && state.workerPool.length > 0) {
+    el.poolStatusBadge.textContent = `${state.workerPool.length} Warm (${state.poolLang})`;
+  } else {
+    el.poolStatusBadge.textContent = `${activeCount}x Parallel Ready`;
+  }
 
   let storageText = 'Browser Storage: available';
   if (navigator.storage && navigator.storage.estimate) {
@@ -536,6 +595,49 @@ async function refreshOfflineModalState() {
   const standalone =
     window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
   el.iosPwaHint.classList.toggle('hidden', standalone || !isIosOrIpadOs());
+}
+
+async function handleDownloadWaraqa() {
+  if (state.waraqaDownloading) return;
+  if (!navigator.onLine) {
+    showToast('You are offline — connect to download Waraqa v1');
+    return;
+  }
+  state.waraqaDownloading = true;
+  el.waraqaDownloadProgress.classList.remove('hidden');
+  el.btnDownloadWaraqa.disabled = true;
+  el.waraqaDlBar.style.width = '3%';
+  el.waraqaDlStatus.textContent = 'Starting Waraqa download...';
+
+  try {
+    await downloadWaraqaModels(state.waraqaVariant, (stage, pct) => {
+      el.waraqaDlStatus.textContent = stage;
+      el.waraqaDlBar.style.width = `${pct}%`;
+    });
+    showToast('Waraqa v1 cached locally for offline Arabic OCR!');
+    await refreshOfflineModalState();
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      showToast('Waraqa download cancelled');
+    } else {
+      console.error('Waraqa download failed:', err);
+      showToast(`Download failed: ${err.message}`);
+    }
+  } finally {
+    state.waraqaDownloading = false;
+    el.btnDownloadWaraqa.disabled = false;
+    el.waraqaDownloadProgress.classList.add('hidden');
+  }
+}
+
+async function handleDeleteWaraqa() {
+  if (state.isOcrRunning) {
+    showToast('Wait for active OCR to finish first');
+    return;
+  }
+  await deleteWaraqaCache();
+  showToast('Deleted Waraqa v1 cache from browser storage');
+  await refreshOfflineModalState();
 }
 
 function openOfflineModal() {
@@ -1366,9 +1468,32 @@ async function cancelActiveOcr() {
   if (!state.isOcrRunning) return;
   state.cancelRequested = true;
   updateProgress('Cancelling OCR workers...', 0, '');
-  await terminateWorkerPool();
+  cancelWaraqaDownload();
+  await Promise.all([terminateWorkerPool(), terminateWaraqaPool()]);
   await releaseBackgroundKeepAlive();
   document.title = DEFAULT_TITLE;
+}
+
+async function renderPageToRgba(pageNum, { cropRect = null, keepCanvas = false, scaleOverride = null } = {}) {
+  const canvas = await renderPageForOcr(pageNum, {
+    cropRect,
+    returnDomCanvas: true,
+    scaleOverride
+  });
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const width = canvas.width;
+  const height = canvas.height;
+  if (!keepCanvas) {
+    canvas.width = 1;
+    canvas.height = 1;
+  }
+  return {
+    rgbaBuffer: imgData.data.buffer,
+    width,
+    height,
+    canvas: keepCanvas ? canvas : null
+  };
 }
 
 // ---------- Selection (Image Crop) OCR ----------
@@ -1388,30 +1513,74 @@ async function runSelectionOcr(rect) {
     updateProgress('Cropping high-resolution region...', 10);
     // Crops are small so use at least 2.5x scale for razor-sharp Arabic letters & dots
     const cropScale = Math.max(2.5, parseFloat(el.selectOcrScale.value) || 2);
-    const cropCanvas = await renderPageForOcr(rect.page, {
-      cropRect: rect,
-      returnDomCanvas: true,
-      scaleOverride: cropScale
-    });
-    if (state.cancelRequested) return;
 
-    const lang = el.selectLang.value || 'ara';
-    singleRunLogger = (m) => {
-      if (!state.isOcrRunning) return;
-      const pct = typeof m.progress === 'number' ? Math.round(m.progress * 100) : 0;
-      updateProgress(`Page ${rect.page} Selection — ${formatTesseractStatus(m.status)} (${pct}%)`, pct);
-    };
+    let cropCanvas = null;
+    let words = [];
+    let engineBadge = '';
 
-    const workers = await ensureWorkerPool(lang, 1, updateProgress);
-    if (state.cancelRequested || !workers.length) return;
+    if (state.engine === 'waraqa') {
+      const rendered = await renderPageToRgba(rect.page, {
+        cropRect: rect,
+        keepCanvas: true,
+        scaleOverride: cropScale
+      });
+      cropCanvas = rendered.canvas;
+      if (state.cancelRequested) return;
 
-    const ret = await workers[0].recognize(cropCanvas, {}, { blocks: true });
-    if (state.cancelRequested) return;
+      const workers = await ensureWaraqaPool(state.waraqaVariant, 1, (stage, pct) => {
+        updateProgress(stage, pct);
+      });
+      if (state.cancelRequested || !workers.length) return;
 
-    const words = extractWordsFromTesseract(ret.data);
+      const res = await workers[0].recognizeRgba({
+        rgbaBuffer: rendered.rgbaBuffer,
+        width: rendered.width,
+        height: rendered.height,
+        variant: state.waraqaVariant,
+        includeBoxes: true,
+        onProgress: (stage, frac) => {
+          updateProgress(`Page ${rect.page} Selection — ${stage}`, Math.round(frac * 100));
+        }
+      });
+      if (state.cancelRequested) return;
+
+      words = (res.words || []).map((w) => ({
+        id: uid(),
+        text: w.text,
+        originalText: w.text,
+        confidence: typeof w.confidence === 'number' ? w.confidence : 100,
+        bbox: w.bbox ? { ...w.bbox } : null,
+        lineIndex: w.lineIndex,
+        edited: false
+      }));
+      engineBadge = `Waraqa ${state.waraqaVariant}`;
+    } else {
+      cropCanvas = await renderPageForOcr(rect.page, {
+        cropRect: rect,
+        returnDomCanvas: true,
+        scaleOverride: cropScale
+      });
+      if (state.cancelRequested) return;
+
+      const lang = el.selectLang.value || 'ara';
+      singleRunLogger = (m) => {
+        if (!state.isOcrRunning) return;
+        const pct = typeof m.progress === 'number' ? Math.round(m.progress * 100) : 0;
+        updateProgress(`Page ${rect.page} Selection — ${formatTesseractStatus(m.status)} (${pct}%)`, pct);
+      };
+
+      const workers = await ensureWorkerPool(lang, 1, updateProgress);
+      if (state.cancelRequested || !workers.length) return;
+
+      const ret = await workers[0].recognize(cropCanvas, {}, { blocks: true });
+      if (state.cancelRequested) return;
+
+      words = extractWordsFromTesseract(ret.data);
+      engineBadge = `Tesseract (${lang})`;
+    }
 
     openWordEditor({
-      sourceLabel: `Page ${rect.page} — Selected Area`,
+      sourceLabel: `Page ${rect.page} Selection · ${engineBadge}`,
       sourcePage: rect.page,
       isCrop: true,
       hasWordBoxes: words.some((w) => !!w.bbox),
@@ -1428,7 +1597,7 @@ async function runSelectionOcr(rect) {
   } catch (err) {
     if (!state.cancelRequested) {
       console.error('Selection OCR failed:', err);
-      showToast('OCR failed — check console for details');
+      showToast(`OCR failed: ${err.message || 'check console'}`);
     } else {
       showToast('OCR cancelled');
     }
@@ -1436,6 +1605,7 @@ async function runSelectionOcr(rect) {
     await releaseBackgroundKeepAlive();
     setOcrRunning(false);
     document.title = DEFAULT_TITLE;
+    refreshOfflineModalState();
   }
 }
 
@@ -1445,6 +1615,7 @@ async function runPagesOcr(pageNumbers, titleLabel) {
 
   const sortedPages = [...pageNumbers].sort((a, b) => a - b);
   const total = sortedPages.length;
+  const isWaraqa = state.engine === 'waraqa';
   const lang = el.selectLang.value || 'ara';
   const poolSize = getConfiguredWorkerCount(total);
 
@@ -1468,7 +1639,8 @@ async function runPagesOcr(pageNumbers, titleLabel) {
     const pct = Math.min(99, Math.round((effectiveDone / total) * 100));
 
     const elapsedSec = (performance.now() - startedAt) / 1000;
-    let meta = `${poolSize} parallel worker${poolSize === 1 ? '' : 's'}`;
+    const engineTag = isWaraqa ? `Waraqa ${state.waraqaVariant}` : 'Tesseract';
+    let meta = `${engineTag} · ${poolSize} worker${poolSize === 1 ? '' : 's'}`;
     if (completed > 0 && elapsedSec > 0.3) {
       const rate = completed / elapsedSec;
       const remainingSec = (total - completed) / rate;
@@ -1487,23 +1659,33 @@ async function runPagesOcr(pageNumbers, titleLabel) {
   };
 
   try {
-    updateProgress(`Preparing ${poolSize} parallel Tesseract worker${poolSize === 1 ? '' : 's'}...`, 4);
-    const workers = await ensureWorkerPool(lang, poolSize, updateProgress);
+    let workers = [];
+    if (isWaraqa) {
+      updateProgress(`Preparing ${poolSize} parallel Waraqa worker${poolSize === 1 ? '' : 's'}...`, 4);
+      workers = await ensureWaraqaPool(state.waraqaVariant, poolSize, (stage, pct) => {
+        updateProgress(stage, pct);
+      });
+    } else {
+      updateProgress(`Preparing ${poolSize} parallel Tesseract worker${poolSize === 1 ? '' : 's'}...`, 4);
+      workers = await ensureWorkerPool(lang, poolSize, updateProgress);
+    }
     if (state.cancelRequested || !workers.length) return;
 
-    // Serialize PDF.js page renders (PDF.js page.render is safest one-at-a-time on the main thread,
-    // while taking only ~25ms/page, so it keeps all N Tesseract Web Workers saturated at 100%!)
+    // Serialize PDF.js page renders (safe one-at-a-time on main thread, ~25ms/page)
     let renderChain = Promise.resolve();
     const renderQueuePage = (pageNum) => {
       const job = renderChain.then(() => {
         if (state.cancelRequested) return null;
+        if (isWaraqa) {
+          return renderPageToRgba(pageNum, { keepCanvas: false });
+        }
         return renderPageForOcr(pageNum, { returnDomCanvas: false });
       });
       renderChain = job.catch(() => {});
       return job;
     };
 
-    // Lookahead buffer: stay up to `poolSize` pages ahead in rendering so workers never wait
+    // Lookahead buffer: stay up to `poolSize * 2` pages ahead in rendering so workers never wait
     const preRendered = new Map();
     let nextRenderIdx = 0;
     const fillLookahead = () => {
@@ -1521,7 +1703,6 @@ async function runPagesOcr(pageNumbers, titleLabel) {
     let nextJobIdx = 0;
     let lastUiRenderAt = 0;
 
-    // Periodic progress pulse via Worker progress map (lightweight, only updates text)
     const progressTimer = setInterval(refreshBatchProgress, 350);
 
     try {
@@ -1533,20 +1714,35 @@ async function runPagesOcr(pageNumbers, titleLabel) {
           const pageNum = sortedPages[myIdx];
           fillLookahead();
 
-          const blobPromise = preRendered.get(pageNum) || renderQueuePage(pageNum);
+          const payloadPromise = preRendered.get(pageNum) || renderQueuePage(pageNum);
           preRendered.delete(pageNum);
 
-          const pageBlob = await blobPromise;
-          if (state.cancelRequested || !pageBlob) break;
+          const pagePayload = await payloadPromise;
+          if (state.cancelRequested || !pagePayload) break;
 
           state.workerProgress.set(workerIdx, 0);
-          // Skip heavy { blocks: true } during batch OCR — much faster & lower memory!
-          const ret = await worker.recognize(pageBlob);
-          state.workerProgress.set(workerIdx, 0);
+          let text = '';
 
+          if (isWaraqa) {
+            const res = await worker.recognizeRgba({
+              rgbaBuffer: pagePayload.rgbaBuffer,
+              width: pagePayload.width,
+              height: pagePayload.height,
+              variant: state.waraqaVariant,
+              includeBoxes: false,
+              onProgress: (_stage, frac) => {
+                state.workerProgress.set(workerIdx, frac);
+              }
+            });
+            text = (res.text || '').trim();
+          } else {
+            const ret = await worker.recognize(pagePayload);
+            text = (ret.data?.text || '').trim();
+          }
+
+          state.workerProgress.set(workerIdx, 0);
           if (state.cancelRequested) break;
 
-          const text = (ret.data?.text || '').trim();
           const words = textToWords(text);
 
           state.pageResults.set(pageNum, {
@@ -1558,7 +1754,6 @@ async function runPagesOcr(pageNumbers, titleLabel) {
           completed++;
           refreshBatchProgress();
 
-          // Throttle DOM card redraws slightly on large PDFs so workers stay at max throughput
           const now = performance.now();
           if (completed === total || completed <= 3 || now - lastUiRenderAt > 600) {
             lastUiRenderAt = now;
@@ -1573,7 +1768,6 @@ async function runPagesOcr(pageNumbers, titleLabel) {
       clearInterval(progressTimer);
     }
 
-    // Final UI render in exact page order
     renderPageList();
     if (completed > 0) {
       renderMultiPageResults(sortedPages, titleLabel);
@@ -1585,14 +1779,14 @@ async function runPagesOcr(pageNumbers, titleLabel) {
       document.title = DEFAULT_TITLE;
     } else {
       showToast(
-        `Finished ${completed} page${completed === 1 ? '' : 's'} in ${formatDuration(totalSec)} (${poolSize} worker${poolSize === 1 ? '' : 's'})`
+        `Finished ${completed} page${completed === 1 ? '' : 's'} in ${formatDuration(totalSec)} (${isWaraqa ? 'Waraqa v1' : 'Tesseract'} · ${poolSize}w)`
       );
       document.title = document.visibilityState === 'hidden' ? `✓ OCR Done (${completed}p) — ArabOCR PDF` : DEFAULT_TITLE;
     }
   } catch (err) {
     if (!state.cancelRequested) {
       console.error('Multi-page OCR failed:', err);
-      showToast('OCR failed — check console for details');
+      showToast(`OCR failed: ${err.message || 'check console'}`);
     } else {
       showToast('OCR cancelled');
     }
@@ -2230,31 +2424,57 @@ el.btnOpenOfflineEmpty.addEventListener('click', openOfflineModal);
 
 // Keep topbar & modal settings synced
 function syncSettingsFromToolbar() {
+  state.engine = el.selectEngine.value;
+  state.waraqaVariant = el.selectWaraqaVariant.value;
+  el.selectEngineModal.value = state.engine;
+  el.selectWaraqaVariantModal.value = state.waraqaVariant;
   el.selectWorkersModal.value = el.selectWorkers.value;
   el.selectOcrScaleModal.value = el.selectOcrScale.value;
   el.chkEnhanceModal.checked = el.chkEnhance.checked;
+  localStorage.setItem('arabocr-ocr-engine', state.engine);
+  localStorage.setItem('arabocr-waraqa-variant', state.waraqaVariant);
   localStorage.setItem('arabocr-workers', el.selectWorkers.value);
   localStorage.setItem('arabocr-scale', el.selectOcrScale.value);
   localStorage.setItem('arabocr-enhance', el.chkEnhance.checked ? '1' : '0');
+  updateEngineUI();
+  refreshOfflineModalState();
 }
 
 function syncSettingsFromModal() {
+  state.engine = el.selectEngineModal.value;
+  state.waraqaVariant = el.selectWaraqaVariantModal.value;
+  el.selectEngine.value = state.engine;
+  el.selectWaraqaVariant.value = state.waraqaVariant;
   el.selectWorkers.value = el.selectWorkersModal.value;
   el.selectOcrScale.value = el.selectOcrScaleModal.value;
   el.chkEnhance.checked = el.chkEnhanceModal.checked;
+  localStorage.setItem('arabocr-ocr-engine', state.engine);
+  localStorage.setItem('arabocr-waraqa-variant', state.waraqaVariant);
   localStorage.setItem('arabocr-workers', el.selectWorkers.value);
   localStorage.setItem('arabocr-scale', el.selectOcrScale.value);
   localStorage.setItem('arabocr-enhance', el.chkEnhance.checked ? '1' : '0');
   localStorage.setItem('arabocr-bg-keepalive', el.chkBgKeepalive.checked ? '1' : '0');
+  updateEngineUI();
   refreshOfflineModalState();
 }
 
-[el.selectWorkers, el.selectOcrScale, el.chkEnhance].forEach((node) => {
+[el.selectEngine, el.selectWaraqaVariant, el.selectWorkers, el.selectOcrScale, el.chkEnhance].forEach((node) => {
   node.addEventListener('change', syncSettingsFromToolbar);
 });
-[el.selectWorkersModal, el.selectOcrScaleModal, el.chkEnhanceModal, el.chkBgKeepalive].forEach((node) => {
+[
+  el.selectEngineModal,
+  el.selectWaraqaVariantModal,
+  el.selectWorkersModal,
+  el.selectOcrScaleModal,
+  el.chkEnhanceModal,
+  el.chkBgKeepalive
+].forEach((node) => {
   node.addEventListener('change', syncSettingsFromModal);
 });
+
+el.btnDownloadWaraqa.addEventListener('click', handleDownloadWaraqa);
+el.btnCancelWaraqaDl.addEventListener('click', cancelWaraqaDownload);
+el.btnDeleteWaraqa.addEventListener('click', handleDeleteWaraqa);
 
 // Tablet drawer & mobile bottom tab bar
 el.btnToggleSidebar.addEventListener('click', () => setTabletDrawerOpen(true));
@@ -2539,6 +2759,14 @@ async function init() {
   }
 
   // Restore user preferences
+  const savedEngine = localStorage.getItem('arabocr-ocr-engine');
+  if (savedEngine === 'waraqa' || savedEngine === 'tesseract') {
+    state.engine = savedEngine;
+  }
+  const savedVariant = localStorage.getItem('arabocr-waraqa-variant');
+  if (savedVariant === 'v1-int8' || savedVariant === 'v1') {
+    state.waraqaVariant = savedVariant;
+  }
   const savedWorkers = localStorage.getItem('arabocr-workers');
   if (savedWorkers) {
     el.selectWorkers.value = savedWorkers;

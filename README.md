@@ -1,15 +1,18 @@
-# ArabOCR PDF — Fast Offline Arabic PDF Reader & Parallel Tesseract.js PWA
+# ArabOCR PDF — Offline Arabic PDF & Image OCR PWA (Waraqa v1 + Tesseract.js)
 
-A zero-build, 100% client-side **Progressive Web App (PWA)** for reading PDFs and running fast parallel Arabic OCR offline directly in the browser on **Desktop, iPad, and Mobile**.
+A zero-build, 100% client-side **Progressive Web App (PWA)** for reading PDFs and images and running fast offline Arabic OCR directly in the browser on **Desktop, iPad, and Mobile**.
 
 Live demo: [https://hollowbuzz.github.io/arabic-ocr/](https://hollowbuzz.github.io/arabic-ocr/)
 
 ## Features
 
-- **Fast Parallel Multi-Page Tesseract.js OCR (`ara`, `ara+eng`, `eng`)**:
-  - Runs multiple PDF pages concurrently via a reusable **parallel Tesseract.js worker pool** (`Auto` uses up to 4 workers on desktop and 2 on mobile/iPad, configurable from `1` to `6`).
-  - Warms the first worker alone so `ara.traineddata.gz` (~14 MB) is downloaded once and cached in IndexedDB, then spawns parallel workers from local cache.
-  - Uses offscreen rendering (`OffscreenCanvas` → JPEG Blob), a render lookahead queue, lightweight plain-text mode for batch pages, and live `pages/sec` + ETA progress.
+- **Waraqa v1 (Arabic & Classical *Turath* ONNX — Default Engine)**:
+  - Runs [`ieasybooks-org/waraqa`](https://huggingface.co/ieasybooks-org/waraqa) (Apache-2.0) completely offline in browser Web Workers via ONNX Runtime Web WASM: PP-OCRv5 DBNet line detector (`book/lines.onnx`, 4.8 MB) + Waraqa v1 Arabic line reader (`models/v1-int8.onnx` 14.4 MB, or optional `models/v1.onnx` FP16 24.3 MB).
+  - Total download is only **~19 MB** (INT8) — cached permanently in browser storage for instant offline startup.
+  - Preserves *tashkeel* (diacritics), `ي`/`ى`, `ة`/`ه`, `٠-٩`/`0-9`, and classical Quranic/honorific signs (`﴾ ﴿ ﷺ ﷻ`), with Arabic RTL multi-column/spread reading order and exact UAX #9 BiDi reconstruction.
+- **Fast Parallel Multi-Page OCR (Waraqa v1 & Tesseract.js)**:
+  - Switch between **Waraqa v1 (Arabic)** and **Tesseract.js (`ara`, `ara+eng`, `eng`)** anytime from the top toolbar.
+  - Runs multiple PDF pages or images concurrently via a reusable **parallel Web Worker pool** (`Auto` uses up to 4 workers on desktop and 2 on mobile/iPad, configurable `1` to `6`), with a lookahead render queue and live `pages/sec` + ETA progress.
 - **Keeps Running When You Switch Tabs or Windows**:
   - Uses a silent Web Audio keep-alive, Web Locks (`navigator.locks`), Screen Wake Lock, and zero `requestAnimationFrame` pipeline dependencies during active OCR so browsers don't pause work in background tabs, with live progress in the browser tab title.
 - **PDFs & Images Supported**:

@@ -1,5 +1,6 @@
-const APP_CACHE = 'arabocr-shell-v4';
-const RUNTIME_CACHE = 'arabocr-runtime-v4';
+const APP_CACHE = 'arabocr-shell-v5';
+const RUNTIME_CACHE = 'arabocr-runtime-v5';
+const WARAQA_CACHE_PREFIX = 'arabocr-waraqa-';
 
 const APP_SHELL_URLS = [
   './',
@@ -7,6 +8,8 @@ const APP_SHELL_URLS = [
   './styles.css',
   './app.js',
   './pdf-sample.js',
+  './waraqa-ocr.js',
+  './waraqa-worker.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -57,7 +60,7 @@ self.addEventListener('activate', (event) => {
       await Promise.all(
         keys.map((key) => {
           if (key === APP_CACHE || key === RUNTIME_CACHE) return null;
-          // Also cleans up any old arabocr-models-* cache from previous builds
+          if (key.startsWith(WARAQA_CACHE_PREFIX)) return null; // Preserve downloaded Waraqa models
           return caches.delete(key);
         })
       );
@@ -77,6 +80,11 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
+
+  // Let waraqa-ocr.js stream Hugging Face model downloads directly with progress
+  if (url.hostname === 'huggingface.co' || url.hostname.endsWith('.hf.co') || url.hostname.endsWith('.xethub.hf.co')) {
+    return;
+  }
 
   // Same-origin requests: Network-first with instant cache fallback for offline boot
   if (url.origin === self.location.origin) {
@@ -102,7 +110,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Immutable CDN dependencies (PDF.js, Tesseract.js worker/core/traineddata, Google Fonts): Cache-first
+  // Immutable CDN dependencies (PDF.js, Tesseract.js, ONNX Runtime Web WASM, Fonts): Cache-first
   if (CACHEABLE_CDN_HOSTS.has(url.hostname)) {
     event.respondWith(
       (async () => {

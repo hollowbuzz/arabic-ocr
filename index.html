@@ -69,7 +69,23 @@
       </div>
 
       <div class="topbar-group settings-group">
-        <label class="inline-field" title="OCR Language">
+        <label class="inline-field" title="OCR Engine">
+          <span>Engine</span>
+          <select id="select-engine">
+            <option value="waraqa" selected>Waraqa v1 (Arabic)</option>
+            <option value="tesseract">Tesseract.js</option>
+          </select>
+        </label>
+
+        <label id="waraqa-variant-field" class="inline-field hide-compact" title="Waraqa v1 ONNX precision">
+          <span>Model</span>
+          <select id="select-waraqa-variant">
+            <option value="v1-int8" selected>INT8 (19 MB)</option>
+            <option value="v1">FP16 (29 MB)</option>
+          </select>
+        </label>
+
+        <label id="tesseract-lang-field" class="inline-field hidden" title="Tesseract OCR Language">
           <span>Lang</span>
           <select id="select-lang">
             <option value="ara" selected>Arabic (ara)</option>
@@ -88,7 +104,7 @@
           </select>
         </label>
 
-        <label class="inline-field hide-compact" title="Parallel Tesseract.js workers for multi-page / whole PDF OCR">
+        <label class="inline-field hide-compact" title="Parallel OCR workers for multi-page / whole PDF OCR">
           <span>Workers</span>
           <select id="select-workers">
             <option value="auto" selected>Auto</option>
@@ -104,9 +120,9 @@
           <span>Enhance</span>
         </label>
 
-        <button id="btn-open-offline" class="btn btn-secondary btn-sm" type="button" title="Offline PWA status, parallel workers & background execution settings">
+        <button id="btn-open-offline" class="btn btn-secondary btn-sm" type="button" title="Offline PWA status, Waraqa v1 & Tesseract cache, and parallel worker settings">
           <span id="offline-status-dot" class="status-dot"></span>
-          <span>Offline &amp; Speed</span>
+          <span>Offline &amp; Models</span>
         </button>
 
         <button id="btn-install-pwa" class="btn btn-accent btn-sm hidden" type="button" title="Install as an offline app">
@@ -157,7 +173,7 @@
           <div class="empty-card">
             <div class="empty-icon">OCR</div>
             <h2>Offline Arabic PDF &amp; Image OCR</h2>
-            <p>Drop, paste (<code>Ctrl/Cmd+V</code>), or open any <strong>PDF</strong> or <strong>images</strong> (PNG, JPG, WebP), or load a sample 3-page scanned Arabic PDF. Run fast parallel <strong>Tesseract.js</strong> OCR across whole documents, selected pages, or cropped regions.</p>
+            <p>Drop, paste (<code>Ctrl/Cmd+V</code>), or open any <strong>PDF</strong> or <strong>images</strong> (PNG, JPG, WebP), or load a sample 3-page scanned Arabic PDF. Run <strong>Waraqa v1</strong> (19 MB Arabic &amp; turath ONNX with tashkeel) or <strong>Tesseract.js</strong> completely offline in your browser.</p>
             <div class="empty-actions">
               <label class="btn btn-primary" for="pdf-file-input">Open PDF / Images</label>
               <button id="btn-sample-pdf-empty" class="btn btn-secondary" type="button">Load Sample Arabic PDF</button>
@@ -349,6 +365,49 @@
         </div>
 
         <div class="modal-body">
+          <!-- Waraqa v1 Local ONNX Model Card -->
+          <section class="model-card">
+            <div class="model-card-top">
+              <div>
+                <h3>Waraqa v1 (Arabic &amp; Classical Turath ONNX)</h3>
+                <p class="meta-text">Fast CPU/WASM Arabic line reader (<code>ieasybooks-org/waraqa</code>, Apache-2.0) + DBNet line detector. Preserves tashkeel, <code>ي/ى</code>, <code>ة/ه</code>, and Quranic signs.</p>
+              </div>
+              <span id="waraqa-cache-badge" class="badge">Not Downloaded</span>
+            </div>
+
+            <div class="settings-grid">
+              <label class="field-stack">
+                <span>Waraqa Model Precision</span>
+                <select id="select-waraqa-variant-modal">
+                  <option value="v1-int8" selected>Waraqa v1 INT8 (~19 MB · Fastest)</option>
+                  <option value="v1">Waraqa v1 FP16 (~29 MB · Full Precision)</option>
+                </select>
+              </label>
+              <label class="field-stack">
+                <span>Active OCR Engine</span>
+                <select id="select-engine-modal">
+                  <option value="waraqa" selected>Waraqa v1 (Arabic)</option>
+                  <option value="tesseract">Tesseract.js</option>
+                </select>
+              </label>
+            </div>
+
+            <div id="waraqa-download-progress" class="progress-box inline-progress hidden">
+              <div class="progress-top">
+                <span id="waraqa-dl-status">Starting download...</span>
+                <button id="btn-cancel-waraqa-dl" class="btn btn-danger btn-xs" type="button">Cancel</button>
+              </div>
+              <div class="progress-track">
+                <div id="waraqa-dl-bar" class="progress-bar" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <div class="model-card-actions">
+              <button id="btn-download-waraqa" class="btn btn-primary btn-sm" type="button">Download Waraqa v1 (~19 MB)</button>
+              <button id="btn-delete-waraqa" class="btn btn-danger btn-sm hidden" type="button">Delete Waraqa Cache</button>
+            </div>
+          </section>
+
           <!-- Performance & Background Execution Card -->
           <section class="model-card">
             <div class="model-card-top">
