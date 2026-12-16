@@ -77,11 +77,11 @@
           </select>
         </label>
 
-        <label id="waraqa-variant-field" class="inline-field hide-compact" title="Waraqa v1 ONNX precision">
+        <label id="waraqa-variant-field" class="inline-field hide-compact" title="Waraqa v1 ONNX model precision (FP16 has lossless accuracy vs FP32; INT8 is smaller/faster)">
           <span>Model</span>
           <select id="select-waraqa-variant">
-            <option value="v1-int8" selected>INT8 (19 MB)</option>
-            <option value="v1">FP16 (29 MB)</option>
+            <option value="v1" selected>FP16 · Best (29 MB)</option>
+            <option value="v1-int8">INT8 · Compact (19 MB)</option>
           </select>
         </label>
 
@@ -208,6 +208,9 @@
           </button>
           <button id="btn-ocr-all" class="btn btn-secondary btn-sm" type="button" disabled title="OCR every page in the PDF in parallel">
             OCR Whole PDF
+          </button>
+          <button id="btn-open-compare" class="btn btn-secondary btn-sm compare-trigger-btn" type="button" disabled title="Run any 2 OCR tools on the current page or crop and compare their diff side by side">
+            &#8644; Compare 2 Tools (Side-by-Side Diff)
           </button>
         </div>
 
@@ -379,8 +382,8 @@
               <label class="field-stack">
                 <span>Waraqa Model Precision</span>
                 <select id="select-waraqa-variant-modal">
-                  <option value="v1-int8" selected>Waraqa v1 INT8 (~19 MB · Fastest)</option>
-                  <option value="v1">Waraqa v1 FP16 (~29 MB · Full Precision)</option>
+                  <option value="v1" selected>Waraqa v1 FP16 (~29 MB · Best Accuracy)</option>
+                  <option value="v1-int8">Waraqa v1 INT8 (~19 MB · Compact / Faster)</option>
                 </select>
               </label>
               <label class="field-stack">
@@ -403,7 +406,7 @@
             </div>
 
             <div class="model-card-actions">
-              <button id="btn-download-waraqa" class="btn btn-primary btn-sm" type="button">Download Waraqa v1 (~19 MB)</button>
+              <button id="btn-download-waraqa" class="btn btn-primary btn-sm" type="button">Download Waraqa v1 (~29 MB)</button>
               <button id="btn-delete-waraqa" class="btn btn-danger btn-sm hidden" type="button">Delete Waraqa Cache</button>
             </div>
           </section>
@@ -481,6 +484,117 @@
               <strong>iPhone / iPad Install:</strong> In Safari, tap the <strong>Share</strong> button and choose <strong>Add to Home Screen</strong> for full-screen offline access.
             </p>
           </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- Side-by-Side 2-Tool OCR Diff Comparison Modal -->
+    <div id="compare-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="compare-modal-title">
+      <div class="modal-card modal-card-wide">
+        <div class="modal-header">
+          <div>
+            <h2 id="compare-modal-title">Compare 2 OCR Tools (Side-by-Side Diff)</h2>
+            <p id="compare-modal-subtitle" class="modal-subtitle">Run any two OCR tools on the current page or selected area and inspect differences side by side.</p>
+          </div>
+          <button id="btn-close-compare" class="btn btn-icon" type="button" aria-label="Close comparison">&times;</button>
+        </div>
+
+        <div class="compare-controls-bar">
+          <label class="field-stack">
+            <span>Tool A (Left)</span>
+            <select id="select-compare-a">
+              <option value="waraqa:v1" selected>Waraqa v1 FP16 (Best)</option>
+              <option value="waraqa:v1-int8">Waraqa v1 INT8 (Compact)</option>
+              <option value="tesseract:ara">Tesseract.js (Arabic)</option>
+              <option value="tesseract:ara+eng">Tesseract.js (Arabic + English)</option>
+            </select>
+          </label>
+
+          <label class="field-stack">
+            <span>Tool B (Right)</span>
+            <select id="select-compare-b">
+              <option value="waraqa:v1">Waraqa v1 FP16 (Best)</option>
+              <option value="waraqa:v1-int8">Waraqa v1 INT8 (Compact)</option>
+              <option value="tesseract:ara" selected>Tesseract.js (Arabic)</option>
+              <option value="tesseract:ara+eng">Tesseract.js (Arabic + English)</option>
+            </select>
+          </label>
+
+          <label class="field-stack">
+            <span>Target</span>
+            <select id="select-compare-target">
+              <option value="page" selected>Current Page</option>
+              <option value="selection">Selected Area (Crop)</option>
+            </select>
+          </label>
+
+          <div class="compare-run-actions">
+            <button id="btn-run-compare" class="btn btn-primary btn-sm" type="button">Run Comparison</button>
+            <button id="btn-cancel-compare" class="btn btn-danger btn-sm hidden" type="button">Cancel</button>
+          </div>
+        </div>
+
+        <div id="compare-progress-box" class="progress-box hidden">
+          <div class="progress-top">
+            <span id="compare-status-text">Preparing comparison...</span>
+          </div>
+          <div class="progress-track">
+            <div id="compare-progress-bar" class="progress-bar" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div id="compare-options-bar" class="compare-options-bar hidden">
+          <div class="compare-summary-badges">
+            <span id="compare-similarity-badge" class="badge success">0% match</span>
+            <span id="compare-diff-count-badge" class="badge">0 differences</span>
+          </div>
+          <div class="compare-view-controls">
+            <label class="checkbox-field">
+              <input id="chk-compare-ignore-tashkeel" type="checkbox" />
+              <span>Ignore tashkeel (diacritics) in diff</span>
+            </label>
+            <button id="btn-compare-toggle-raw" class="btn btn-ghost btn-xs" type="button">Raw Text</button>
+          </div>
+        </div>
+
+        <div id="compare-empty-state" class="compare-empty-state">
+          Pick any two OCR tools above and click <strong>Run Comparison</strong> to see their Arabic output and word-level differences side by side.
+        </div>
+
+        <div id="compare-panes" class="compare-panes hidden">
+          <!-- Pane A -->
+          <div class="compare-col">
+            <div class="compare-col-header">
+              <div>
+                <strong id="compare-label-a">Tool A</strong>
+                <span id="compare-meta-a" class="meta-text"></span>
+              </div>
+              <div class="compare-col-actions">
+                <button id="btn-compare-edit-a" class="btn btn-accent btn-xs" type="button">Edit Words</button>
+                <button id="btn-compare-copy-a" class="btn btn-ghost btn-xs" type="button">Copy</button>
+                <button id="btn-compare-save-a" class="btn btn-ghost btn-xs" type="button">.txt</button>
+              </div>
+            </div>
+            <div id="compare-diff-a" class="compare-diff-box" dir="rtl"></div>
+            <textarea id="compare-raw-a" class="rtl-textarea compare-raw-box hidden" dir="rtl"></textarea>
+          </div>
+
+          <!-- Pane B -->
+          <div class="compare-col">
+            <div class="compare-col-header">
+              <div>
+                <strong id="compare-label-b">Tool B</strong>
+                <span id="compare-meta-b" class="meta-text"></span>
+              </div>
+              <div class="compare-col-actions">
+                <button id="btn-compare-edit-b" class="btn btn-accent btn-xs" type="button">Edit Words</button>
+                <button id="btn-compare-copy-b" class="btn btn-ghost btn-xs" type="button">Copy</button>
+                <button id="btn-compare-save-b" class="btn btn-ghost btn-xs" type="button">.txt</button>
+              </div>
+            </div>
+            <div id="compare-diff-b" class="compare-diff-box" dir="rtl"></div>
+            <textarea id="compare-raw-b" class="rtl-textarea compare-raw-box hidden" dir="rtl"></textarea>
+          </div>
         </div>
       </div>
     </div>

@@ -30,11 +30,24 @@ const state = {
 
   // OCR engine & PWA settings
   engine: 'waraqa', // 'waraqa' | 'tesseract'
-  waraqaVariant: 'v1-int8', // 'v1-int8' | 'v1'
+  waraqaVariant: 'v1', // 'v1' (FP16 · Best) | 'v1-int8' (INT8 · Compact)
   waraqaCached: false,
   waraqaDownloading: false,
   deferredInstallPrompt: null,
   swReady: false,
+
+  // Side-by-side 2-tool comparison state
+  compare: {
+    running: false,
+    cancelled: false,
+    rawMode: false,
+    sourcePage: null,
+    isCrop: false,
+    cropRect: null,
+    previewCanvas: null,
+    resultA: null, // { toolId, label, text, words, hasWordBoxes, elapsedSec }
+    resultB: null
+  },
 
   // Mobile / tablet UI state
   mobileTab: 'viewer', // 'pages' | 'viewer' | 'ocr'
@@ -151,6 +164,7 @@ const el = {
   btnOcrSelection: document.getElementById('btn-ocr-selection'),
   btnOcrPages: document.getElementById('btn-ocr-pages'),
   btnOcrAll: document.getElementById('btn-ocr-all'),
+  btnOpenCompare: document.getElementById('btn-open-compare'),
 
   ocrProgressBox: document.getElementById('ocr-progress-box'),
   ocrStatusText: document.getElementById('ocr-status-text'),
@@ -227,6 +241,40 @@ const el = {
   btnModalInstallPwa: document.getElementById('btn-modal-install-pwa'),
   btnPrecacheTesseract: document.getElementById('btn-precache-tesseract'),
   iosPwaHint: document.getElementById('ios-pwa-hint'),
+
+  // Side-by-Side 2-Tool Compare modal
+  compareModal: document.getElementById('compare-modal'),
+  compareModalSubtitle: document.getElementById('compare-modal-subtitle'),
+  btnCloseCompare: document.getElementById('btn-close-compare'),
+  selectCompareA: document.getElementById('select-compare-a'),
+  selectCompareB: document.getElementById('select-compare-b'),
+  selectCompareTarget: document.getElementById('select-compare-target'),
+  btnRunCompare: document.getElementById('btn-run-compare'),
+  btnCancelCompare: document.getElementById('btn-cancel-compare'),
+  compareProgressBox: document.getElementById('compare-progress-box'),
+  compareStatusText: document.getElementById('compare-status-text'),
+  compareProgressBar: document.getElementById('compare-progress-bar'),
+  compareOptionsBar: document.getElementById('compare-options-bar'),
+  compareSimilarityBadge: document.getElementById('compare-similarity-badge'),
+  compareDiffCountBadge: document.getElementById('compare-diff-count-badge'),
+  chkCompareIgnoreTashkeel: document.getElementById('chk-compare-ignore-tashkeel'),
+  btnCompareToggleRaw: document.getElementById('btn-compare-toggle-raw'),
+  compareEmptyState: document.getElementById('compare-empty-state'),
+  comparePanes: document.getElementById('compare-panes'),
+  compareLabelA: document.getElementById('compare-label-a'),
+  compareMetaA: document.getElementById('compare-meta-a'),
+  compareDiffA: document.getElementById('compare-diff-a'),
+  compareRawA: document.getElementById('compare-raw-a'),
+  btnCompareEditA: document.getElementById('btn-compare-edit-a'),
+  btnCompareCopyA: document.getElementById('btn-compare-copy-a'),
+  btnCompareSaveA: document.getElementById('btn-compare-save-a'),
+  compareLabelB: document.getElementById('compare-label-b'),
+  compareMetaB: document.getElementById('compare-meta-b'),
+  compareDiffB: document.getElementById('compare-diff-b'),
+  compareRawB: document.getElementById('compare-raw-b'),
+  btnCompareEditB: document.getElementById('btn-compare-edit-b'),
+  btnCompareCopyB: document.getElementById('btn-compare-copy-b'),
+  btnCompareSaveB: document.getElementById('btn-compare-save-b'),
 
   toast: document.getElementById('toast')
 };
@@ -552,7 +600,7 @@ async function refreshOfflineModalState() {
 
   const waraqaStatus = await getWaraqaCacheStatus(state.waraqaVariant);
   state.waraqaCached = waraqaStatus.cached;
-  const spec = WARAQA_VARIANTS[state.waraqaVariant] || WARAQA_VARIANTS['v1-int8'];
+  const spec = WARAQA_VARIANTS[state.waraqaVariant] || WARAQA_VARIANTS.v1;
 
   if (waraqaStatus.cached) {
     el.waraqaCacheBadge.textContent = `Cached Offline · ${waraqaStatus.sizeMb} MB`;
@@ -852,7 +900,8 @@ function setPdfControlsEnabled(enabled) {
     el.btnSelectCurrentPage,
     el.btnOcrSelection,
     el.btnOcrPages,
-    el.btnOcrAll
+    el.btnOcrAll,
+    el.btnOpenCompare
   ];
   controls.forEach((c) => {
     c.disabled = !enabled;
@@ -1455,6 +1504,7 @@ function setOcrRunning(running) {
   el.btnOcrSelection.disabled = running || !hasDocument();
   el.btnOcrPages.disabled = running || !hasDocument();
   el.btnOcrAll.disabled = running || !hasDocument();
+  el.btnOpenCompare.disabled = running || !hasDocument();
   el.btnRerunCrop.disabled = running;
 }
 
@@ -2731,10 +2781,520 @@ el.btnSaveAll.addEventListener('click', () => {
   downloadTextFile(`${base}-ocr.txt`, getCombinedPagesText());
 });
 
+// ---------- Side-by-Side 2-Tool OCR Diff Comparator ----------
+const COMPARE_TOOL_LABELS = {
+  'waraqa:v1': 'Waraqa v1 FP16 (Best)',
+  'waraqa:v1-int8': 'Waraqa v1 INT8 (Compact)',
+  'tesseract:ara': 'Tesseract.js (Arabic)',
+  'tesseract:ara+eng': 'Tesseract.js (Arabic + English)'
+};
+
+const ARABIC_DIACRITICS_RE = /[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e8\u06ea-\u06ed\u0640]/g;
+
+function normalizeCompareToken(tok, ignoreTashkeel) {
+  let s = (tok || '').normalize('NFC');
+  if (ignoreTashkeel) {
+    s = s.replace(ARABIC_DIACRITICS_RE, '');
+  }
+  return s;
+}
+
+function tokenizeForDiff(text) {
+  const tokens = [];
+  const lines = (text || '').trim().split(/\r?\n/);
+  lines.forEach((line, li) => {
+    const words = line.trim().split(/\s+/).filter(Boolean);
+    for (const w of words) {
+      tokens.push({ kind: 'word', text: w });
+    }
+    if (li < lines.length - 1) {
+      tokens.push({ kind: 'nl', text: '\n' });
+    }
+  });
+  return tokens;
+}
+
+/**
+ * Exact LCS word-level diff (with automatic line-aligned fallback for very large pages).
+ * Returns ops: { type: 'equal' | 'delete' | 'insert' | 'replace', a: Token[], b: Token[] }
+ * plus matchedWordCount and totalWordsA/B for similarity %.
+ */
+function computeWordDiff(textA, textB, ignoreTashkeel = false) {
+  const rawA = tokenizeForDiff(textA);
+  const rawB = tokenizeForDiff(textB);
+  const wordsA = rawA.filter((t) => t.kind === 'word');
+  const wordsB = rawB.filter((t) => t.kind === 'word');
+
+  const keyOf = (tok) => (tok.kind === 'nl' ? '\n' : normalizeCompareToken(tok.text, ignoreTashkeel));
+
+  const diffTokenSlices = (arrA, arrB) => {
+    const m = arrA.length;
+    const n = arrB.length;
+    const keysA = arrA.map(keyOf);
+    const keysB = arrB.map(keyOf);
+
+    // Build LCS DP table (Uint32Array flattened for speed & tiny RAM)
+    const stride = n + 1;
+    const dp = new Uint32Array((m + 1) * stride);
+    for (let i = m - 1; i >= 0; i--) {
+      const row = i * stride;
+      const nextRow = (i + 1) * stride;
+      const ka = keysA[i];
+      for (let j = n - 1; j >= 0; j--) {
+        if (ka === keysB[j]) {
+          dp[row + j] = dp[nextRow + j + 1] + 1;
+        } else {
+          const down = dp[nextRow + j];
+          const right = dp[row + j + 1];
+          dp[row + j] = down >= right ? down : right;
+        }
+      }
+    }
+
+    // Backtrack into raw operations
+    const ops = [];
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (keysA[i] === keysB[j]) {
+        ops.push({ type: 'equal', a: arrA[i], b: arrB[j] });
+        i++;
+        j++;
+      } else if (dp[(i + 1) * stride + j] >= dp[i * stride + j + 1]) {
+        ops.push({ type: 'delete', a: arrA[i] });
+        i++;
+      } else {
+        ops.push({ type: 'insert', b: arrB[j] });
+        j++;
+      }
+    }
+    while (i < m) ops.push({ type: 'delete', a: arrA[i++] });
+    while (j < n) ops.push({ type: 'insert', b: arrB[j++] });
+    return ops;
+  };
+
+  let flatOps;
+  if (rawA.length * rawB.length <= 1_200_000) {
+    flatOps = diffTokenSlices(rawA, rawB);
+  } else {
+    // Huge page fallback: diff line-by-line then word-diff each mismatched chunk
+    const linesA = (textA || '').trim().split(/\r?\n/);
+    const linesB = (textB || '').trim().split(/\r?\n/);
+    const maxL = Math.max(linesA.length, linesB.length);
+    flatOps = [];
+    for (let l = 0; l < maxL; l++) {
+      const ta = tokenizeForDiff(linesA[l] || '');
+      const tb = tokenizeForDiff(linesB[l] || '');
+      flatOps.push(...diffTokenSlices(ta, tb));
+      if (l < maxL - 1) {
+        flatOps.push({ type: 'equal', a: { kind: 'nl', text: '\n' }, b: { kind: 'nl', text: '\n' } });
+      }
+    }
+  }
+
+  // Group contiguous equal / delete / insert runs, and pair adjacent delete+insert into 'replace'
+  const grouped = [];
+  let idx = 0;
+  let matchedWords = 0;
+  let diffChunks = 0;
+
+  while (idx < flatOps.length) {
+    if (flatOps[idx].type === 'equal') {
+      const a = [];
+      const b = [];
+      while (idx < flatOps.length && flatOps[idx].type === 'equal') {
+        if (flatOps[idx].a.kind === 'word') matchedWords++;
+        a.push(flatOps[idx].a);
+        b.push(flatOps[idx].b);
+        idx++;
+      }
+      grouped.push({ type: 'equal', a, b });
+    } else {
+      const dels = [];
+      const ins = [];
+      while (idx < flatOps.length && flatOps[idx].type !== 'equal') {
+        if (flatOps[idx].type === 'delete') dels.push(flatOps[idx].a);
+        else ins.push(flatOps[idx].b);
+        idx++;
+      }
+      const hasDelWord = dels.some((t) => t.kind === 'word');
+      const hasInsWord = ins.some((t) => t.kind === 'word');
+      if (hasDelWord || hasInsWord) diffChunks++;
+
+      if (hasDelWord && hasInsWord) {
+        grouped.push({ type: 'replace', a: dels, b: ins });
+      } else if (dels.length > 0 && ins.length === 0) {
+        grouped.push({ type: 'delete', a: dels, b: [] });
+      } else if (ins.length > 0 && dels.length === 0) {
+        grouped.push({ type: 'insert', a: [], b: ins });
+      } else {
+        grouped.push({ type: 'equal', a: dels, b: ins });
+      }
+    }
+  }
+
+  const totalWords = wordsA.length + wordsB.length;
+  const similarity = totalWords === 0 ? 100 : Math.round((2 * matchedWords * 100) / totalWords);
+
+  return {
+    chunks: grouped,
+    similarity,
+    diffChunks,
+    wordsA: wordsA.length,
+    wordsB: wordsB.length
+  };
+}
+
+function renderDiffTokensToContainer(container, chunks, side) {
+  container.innerHTML = '';
+  const frag = document.createDocumentFragment();
+
+  const appendTokens = (tokens, spanClass) => {
+    let buf = [];
+    const flushBuf = () => {
+      if (!buf.length) return;
+      const joined = buf.join(' ');
+      if (spanClass) {
+        const span = document.createElement('span');
+        span.className = spanClass;
+        span.textContent = joined;
+        frag.appendChild(span);
+      } else {
+        frag.appendChild(document.createTextNode(joined));
+      }
+      frag.appendChild(document.createTextNode(' '));
+      buf = [];
+    };
+
+    for (const tok of tokens) {
+      if (tok.kind === 'nl') {
+        flushBuf();
+        frag.appendChild(document.createTextNode('\n'));
+      } else {
+        buf.push(tok.text);
+      }
+    }
+    flushBuf();
+  };
+
+  for (const chunk of chunks) {
+    const tokens = side === 'a' ? chunk.a : chunk.b;
+    if (!tokens.length) continue;
+
+    if (chunk.type === 'equal') {
+      appendTokens(tokens, null);
+    } else if (chunk.type === 'replace') {
+      appendTokens(tokens, side === 'a' ? 'diff-rep-a' : 'diff-rep-b');
+    } else if (chunk.type === 'delete' && side === 'a') {
+      appendTokens(tokens, 'diff-del');
+    } else if (chunk.type === 'insert' && side === 'b') {
+      appendTokens(tokens, 'diff-ins');
+    }
+  }
+
+  container.appendChild(frag);
+}
+
+function openCompareModal() {
+  if (!hasDocument()) {
+    showToast('Open a PDF or image first');
+    return;
+  }
+  const hasCropOnPage = Boolean(state.selectionRect && state.selectionRect.page === state.currentPage);
+  const selOpt = el.selectCompareTarget.querySelector('option[value="selection"]');
+  if (selOpt) {
+    selOpt.disabled = !hasCropOnPage;
+    selOpt.textContent = hasCropOnPage
+      ? `Selected Area on Page ${state.currentPage}`
+      : 'Selected Area (draw a crop first)';
+  }
+  el.selectCompareTarget.value = hasCropOnPage ? 'selection' : 'page';
+  el.compareModalSubtitle.textContent = hasCropOnPage
+    ? `Comparing on Page ${state.currentPage} (switch between Current Page or your Selected Area).`
+    : `Comparing on Page ${state.currentPage} of "${state.pdfName}".`;
+
+  el.compareModal.classList.remove('hidden');
+}
+
+function closeCompareModal() {
+  if (state.compare.running) {
+    cancelCompareRun();
+  }
+  el.compareModal.classList.add('hidden');
+}
+
+function updateCompareProgress(text, pct) {
+  el.compareStatusText.textContent = text;
+  el.compareProgressBar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+}
+
+async function runSingleToolForCompare(toolId, canvas, { isCrop, basePct, spanPct }) {
+  const [engine, param] = toolId.split(':');
+  const label = COMPARE_TOOL_LABELS[toolId] || toolId;
+  const started = performance.now();
+
+  if (engine === 'waraqa') {
+    const variant = param || 'v1';
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+    const workers = await ensureWaraqaPool(variant, 1, (stage, pct) => {
+      updateCompareProgress(`${label}: ${stage}`, basePct + (pct / 100) * (spanPct * 0.4));
+    });
+    if (state.compare.cancelled || !workers.length) return null;
+
+    const res = await workers[0].recognizeRgba({
+      rgbaBuffer: imgData.data.buffer,
+      width: canvas.width,
+      height: canvas.height,
+      variant,
+      includeBoxes: isCrop,
+      onProgress: (stage, frac) => {
+        updateCompareProgress(
+          `${label}: ${stage}`,
+          basePct + spanPct * (0.4 + frac * 0.6)
+        );
+      }
+    });
+    if (state.compare.cancelled) return null;
+
+    const words = (res.words || []).map((w) => ({
+      id: uid(),
+      text: w.text,
+      originalText: w.text,
+      confidence: typeof w.confidence === 'number' ? w.confidence : 100,
+      bbox: w.bbox ? { ...w.bbox } : null,
+      lineIndex: w.lineIndex,
+      edited: false
+    }));
+
+    return {
+      toolId,
+      label,
+      text: (res.text || '').trim(),
+      words,
+      hasWordBoxes: isCrop && words.some((w) => !!w.bbox),
+      elapsedSec: (performance.now() - started) / 1000
+    };
+  }
+
+  // Tesseract.js
+  const lang = param || 'ara';
+  singleRunLogger = (m) => {
+    if (!state.compare.running) return;
+    const frac = typeof m.progress === 'number' ? m.progress : 0;
+    updateCompareProgress(
+      `${label}: ${formatTesseractStatus(m.status)} (${Math.round(frac * 100)}%)`,
+      basePct + frac * spanPct
+    );
+  };
+
+  const workers = await ensureWorkerPool(lang, 1, (stage, pct) => {
+    updateCompareProgress(`${label}: ${stage}`, basePct + (pct / 100) * (spanPct * 0.3));
+  });
+  if (state.compare.cancelled || !workers.length) return null;
+
+  const ret = isCrop
+    ? await workers[0].recognize(canvas, {}, { blocks: true })
+    : await workers[0].recognize(canvas);
+  singleRunLogger = null;
+  if (state.compare.cancelled) return null;
+
+  const words = isCrop ? extractWordsFromTesseract(ret.data) : textToWords(ret.data?.text || '');
+  const text = (isCrop ? wordsToText(words) : (ret.data?.text || '')).trim();
+
+  return {
+    toolId,
+    label,
+    text,
+    words,
+    hasWordBoxes: isCrop && words.some((w) => !!w.bbox),
+    elapsedSec: (performance.now() - started) / 1000
+  };
+}
+
+function renderCompareDiffUI() {
+  const { resultA, resultB, rawMode } = state.compare;
+  if (!resultA || !resultB) return;
+
+  const ignoreTashkeel = el.chkCompareIgnoreTashkeel.checked;
+  const diff = computeWordDiff(resultA.text, resultB.text, ignoreTashkeel);
+
+  el.compareSimilarityBadge.textContent = `${diff.similarity}% word match`;
+  el.compareDiffCountBadge.textContent = `${diff.diffChunks} difference${diff.diffChunks === 1 ? '' : 's'}`;
+
+  el.compareLabelA.textContent = resultA.label;
+  el.compareMetaA.textContent = `${resultA.elapsedSec.toFixed(2)}s · ${diff.wordsA} words · ${resultA.text.length} chars`;
+  el.compareLabelB.textContent = resultB.label;
+  el.compareMetaB.textContent = `${resultB.elapsedSec.toFixed(2)}s · ${diff.wordsB} words · ${resultB.text.length} chars`;
+
+  renderDiffTokensToContainer(el.compareDiffA, diff.chunks, 'a');
+  renderDiffTokensToContainer(el.compareDiffB, diff.chunks, 'b');
+
+  el.compareRawA.value = resultA.text;
+  el.compareRawB.value = resultB.text;
+
+  el.compareDiffA.classList.toggle('hidden', rawMode);
+  el.compareDiffB.classList.toggle('hidden', rawMode);
+  el.compareRawA.classList.toggle('hidden', !rawMode);
+  el.compareRawB.classList.toggle('hidden', !rawMode);
+  el.btnCompareToggleRaw.textContent = rawMode ? 'Word Diff' : 'Raw Text';
+
+  el.compareEmptyState.classList.add('hidden');
+  el.compareOptionsBar.classList.remove('hidden');
+  el.comparePanes.classList.remove('hidden');
+}
+
+async function runSideBySideCompare() {
+  if (!hasDocument() || state.isOcrRunning || state.compare.running) return;
+
+  const toolA = el.selectCompareA.value;
+  const toolB = el.selectCompareB.value;
+  const target = el.selectCompareTarget.value;
+  const isCrop = target === 'selection' && Boolean(state.selectionRect && state.selectionRect.page === state.currentPage);
+  const cropRect = isCrop ? { ...state.selectionRect } : null;
+
+  state.compare.running = true;
+  state.compare.cancelled = false;
+  state.compare.sourcePage = state.currentPage;
+  state.compare.isCrop = isCrop;
+  state.compare.cropRect = cropRect;
+
+  el.btnRunCompare.disabled = true;
+  el.btnCancelCompare.classList.remove('hidden');
+  el.compareProgressBox.classList.remove('hidden');
+
+  await acquireBackgroundKeepAlive();
+
+  try {
+    updateCompareProgress('Rendering page for comparison...', 4);
+    const scale = isCrop
+      ? Math.max(2.5, parseFloat(el.selectOcrScale.value) || 2)
+      : parseFloat(el.selectOcrScale.value) || 2;
+    const canvas = await renderPageForOcr(state.currentPage, {
+      cropRect,
+      returnDomCanvas: true,
+      scaleOverride: scale
+    });
+    if (state.compare.cancelled) return;
+    state.compare.previewCanvas = canvas;
+
+    const resA = await runSingleToolForCompare(toolA, canvas, {
+      isCrop,
+      basePct: 6,
+      spanPct: 45
+    });
+    if (state.compare.cancelled || !resA) return;
+
+    const resB = await runSingleToolForCompare(toolB, canvas, {
+      isCrop,
+      basePct: 52,
+      spanPct: 46
+    });
+    if (state.compare.cancelled || !resB) return;
+
+    state.compare.resultA = resA;
+    state.compare.resultB = resB;
+    updateCompareProgress('Comparison complete!', 100);
+    renderCompareDiffUI();
+    showToast(`Compared ${resA.label} vs ${resB.label}`);
+  } catch (err) {
+    if (!state.compare.cancelled) {
+      console.error('Comparison OCR failed:', err);
+      showToast(`Comparison failed: ${err.message || 'check console'}`);
+    } else {
+      showToast('Comparison cancelled');
+    }
+  } finally {
+    state.compare.running = false;
+    singleRunLogger = null;
+    el.btnRunCompare.disabled = false;
+    el.btnCancelCompare.classList.add('hidden');
+    el.compareProgressBox.classList.add('hidden');
+    await releaseBackgroundKeepAlive();
+    refreshOfflineModalState();
+  }
+}
+
+async function cancelCompareRun() {
+  if (!state.compare.running) return;
+  state.compare.cancelled = true;
+  cancelWaraqaDownload();
+  await Promise.all([terminateWorkerPool(), terminateWaraqaPool()]);
+}
+
+function openCompareResultInWordEditor(side) {
+  const res = side === 'a' ? state.compare.resultA : state.compare.resultB;
+  if (!res) return;
+  closeCompareModal();
+  if (isMobileViewport()) setMobileTab('ocr');
+  openWordEditor({
+    sourceLabel: `Page ${state.compare.sourcePage} · ${res.label}`,
+    sourcePage: state.compare.sourcePage,
+    isCrop: state.compare.isCrop,
+    hasWordBoxes: res.hasWordBoxes,
+    cropRect: state.compare.cropRect,
+    cropCanvas: state.compare.previewCanvas,
+    words: res.words
+  });
+}
+
+// Synchronized vertical scroll between Diff Pane A and Diff Pane B
+let syncingCompareScroll = false;
+function bindSyncScroll(src, dst) {
+  src.addEventListener('scroll', () => {
+    if (syncingCompareScroll) return;
+    syncingCompareScroll = true;
+    const maxSrc = src.scrollHeight - src.clientHeight;
+    const maxDst = dst.scrollHeight - dst.clientHeight;
+    if (maxSrc > 0 && maxDst > 0) {
+      dst.scrollTop = (src.scrollTop / maxSrc) * maxDst;
+    }
+    requestAnimationFrame(() => {
+      syncingCompareScroll = false;
+    });
+  });
+}
+bindSyncScroll(el.compareDiffA, el.compareDiffB);
+bindSyncScroll(el.compareDiffB, el.compareDiffA);
+
+el.btnOpenCompare.addEventListener('click', openCompareModal);
+el.btnCloseCompare.addEventListener('click', closeCompareModal);
+el.compareModal.addEventListener('click', (e) => {
+  if (e.target === el.compareModal) closeCompareModal();
+});
+el.btnRunCompare.addEventListener('click', runSideBySideCompare);
+el.btnCancelCompare.addEventListener('click', cancelCompareRun);
+
+el.chkCompareIgnoreTashkeel.addEventListener('change', renderCompareDiffUI);
+el.btnCompareToggleRaw.addEventListener('click', () => {
+  state.compare.rawMode = !state.compare.rawMode;
+  renderCompareDiffUI();
+});
+
+el.btnCompareEditA.addEventListener('click', () => openCompareResultInWordEditor('a'));
+el.btnCompareEditB.addEventListener('click', () => openCompareResultInWordEditor('b'));
+el.btnCompareCopyA.addEventListener('click', () => copyToClipboard(state.compare.resultA?.text || ''));
+el.btnCompareCopyB.addEventListener('click', () => copyToClipboard(state.compare.resultB?.text || ''));
+el.btnCompareSaveA.addEventListener('click', () => {
+  if (!state.compare.resultA) return;
+  const base = sanitizeBaseName(state.pdfName);
+  const tag = state.compare.resultA.toolId.replace(/[:+]/g, '-');
+  downloadTextFile(`${base}-p${state.compare.sourcePage}-${tag}.txt`, state.compare.resultA.text);
+});
+el.btnCompareSaveB.addEventListener('click', () => {
+  if (!state.compare.resultB) return;
+  const base = sanitizeBaseName(state.pdfName);
+  const tag = state.compare.resultB.toolId.replace(/[:+]/g, '-');
+  downloadTextFile(`${base}-p${state.compare.sourcePage}-${tag}.txt`, state.compare.resultB.text);
+});
+
 // Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (!el.offlineModal.classList.contains('hidden')) {
+    if (!el.compareModal.classList.contains('hidden')) {
+      closeCompareModal();
+    } else if (!el.offlineModal.classList.contains('hidden')) {
       closeOfflineModal();
     } else if (state.selectMode) {
       setSelectMode(false);

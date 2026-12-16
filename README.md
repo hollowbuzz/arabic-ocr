@@ -7,9 +7,11 @@ Live demo: [https://hollowbuzz.github.io/arabic-ocr/](https://hollowbuzz.github.
 ## Features
 
 - **Waraqa v1 (Arabic & Classical *Turath* ONNX — Default Engine)**:
-  - Runs [`ieasybooks-org/waraqa`](https://huggingface.co/ieasybooks-org/waraqa) (Apache-2.0) completely offline in browser Web Workers via ONNX Runtime Web WASM: PP-OCRv5 DBNet line detector (`book/lines.onnx`, 4.8 MB) + Waraqa v1 Arabic line reader (`models/v1-int8.onnx` 14.4 MB, or optional `models/v1.onnx` FP16 24.3 MB).
-  - Total download is only **~19 MB** (INT8) — cached permanently in browser storage for instant offline startup.
+  - Runs [`ieasybooks-org/waraqa`](https://huggingface.co/ieasybooks-org/waraqa) (Apache-2.0) completely offline in browser Web Workers via ONNX Runtime Web WASM: PP-OCRv5 DBNet line detector (`book/lines.onnx`, 4.8 MB) + Waraqa v1 Arabic line reader (`models/v1.onnx` FP16 24.3 MB default for lossless accuracy vs FP32, or optional `models/v1-int8.onnx` 14.4 MB compact model).
+  - Total download is **~29 MB** (FP16 · Best) or **~19 MB** (INT8 · Compact) — cached permanently in browser storage for instant offline startup.
   - Preserves *tashkeel* (diacritics), `ي`/`ى`, `ة`/`ه`, `٠-٩`/`0-9`, and classical Quranic/honorific signs (`﴾ ﴿ ﷺ ﷻ`), with Arabic RTL multi-column/spread reading order and exact UAX #9 BiDi reconstruction.
+- **Side-by-Side 2-Tool OCR Diff Comparison**:
+  - Click **Compare 2 Tools** to run any two engines/models (Waraqa FP16, Waraqa INT8, Tesseract Arabic, Tesseract Arabic+English) on the current page or cropped selection and view a synchronized RTL word-level diff with timing, word match %, **Ignore tashkeel in diff** toggle, raw text view, Copy/Save, and 1-click **Edit Words** on either result.
 - **Fast Parallel Multi-Page OCR (Waraqa v1 & Tesseract.js)**:
   - Switch between **Waraqa v1 (Arabic)** and **Tesseract.js (`ara`, `ara+eng`, `eng`)** anytime from the top toolbar.
   - Runs multiple PDF pages or images concurrently via a reusable **parallel Web Worker pool** (`Auto` uses up to 4 workers on desktop and 2 on mobile/iPad, configurable `1` to `6`), with a lookahead render queue and live `pages/sec` + ETA progress.

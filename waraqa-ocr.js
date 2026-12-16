@@ -17,19 +17,19 @@ const CACHE_KEYS = {
 };
 
 export const WARAQA_VARIANTS = {
-  'v1-int8': {
-    id: 'v1-int8',
-    label: 'Waraqa v1 INT8 (~19 MB · Fastest)',
-    readerPath: 'models/v1-int8.onnx',
-    linesPath: 'book/lines.onnx',
-    approxMb: 19.2
-  },
   v1: {
     id: 'v1',
-    label: 'Waraqa v1 FP16 (~29 MB · Full Precision)',
+    label: 'Waraqa v1 FP16 (~29 MB · Best Accuracy)',
     readerPath: 'models/v1.onnx',
     linesPath: 'book/lines.onnx',
     approxMb: 29.1
+  },
+  'v1-int8': {
+    id: 'v1-int8',
+    label: 'Waraqa v1 INT8 (~19 MB · Compact / Faster)',
+    readerPath: 'models/v1-int8.onnx',
+    linesPath: 'book/lines.onnx',
+    approxMb: 19.2
   }
 };
 
@@ -39,7 +39,7 @@ let poolVariant = null;
 let nextJobId = 1;
 
 // ---------- Cache & Storage Helpers ----------
-export async function getWaraqaCacheStatus(variant = 'v1-int8') {
+export async function getWaraqaCacheStatus(variant = 'v1') {
   if (typeof caches === 'undefined') {
     return { cached: false, linesCached: false, readerCached: false, sizeMb: 0 };
   }
@@ -118,12 +118,12 @@ export function cancelWaraqaDownload() {
   }
 }
 
-export async function downloadWaraqaModels(variant = 'v1-int8', onProgress) {
+export async function downloadWaraqaModels(variant = 'v1', onProgress) {
   cancelWaraqaDownload();
   activeDownloadController = new AbortController();
   const { signal } = activeDownloadController;
 
-  const spec = WARAQA_VARIANTS[variant] || WARAQA_VARIANTS['v1-int8'];
+  const spec = WARAQA_VARIANTS[variant] || WARAQA_VARIANTS.v1;
 
   if (navigator.storage && navigator.storage.persist) {
     navigator.storage.persist().catch(() => {});
@@ -263,7 +263,7 @@ export async function terminateWaraqaPool() {
   }
 }
 
-export async function ensureWaraqaPool(variant = 'v1-int8', count = 1, onStatus) {
+export async function ensureWaraqaPool(variant = 'v1', count = 1, onStatus) {
   const status = await getWaraqaCacheStatus(variant);
   if (!status.cached) {
     await downloadWaraqaModels(variant, onStatus);

@@ -1005,7 +1005,7 @@ async function ensureOrt() {
   return ort;
 }
 
-async function initSessions(variant = 'v1-int8') {
+async function initSessions(variant = 'v1') {
   if (linesSession && readerSession && loadedVariant === variant) {
     return;
   }
@@ -1015,7 +1015,7 @@ async function initSessions(variant = 'v1-int8') {
 
   const [linesResp, readerResp] = await Promise.all([
     cache.match(CACHE_KEYS.lines),
-    cache.match(CACHE_KEYS[variant] || CACHE_KEYS['v1-int8'])
+    cache.match(CACHE_KEYS[variant] || CACHE_KEYS.v1)
   ]);
 
   if (!linesResp || !readerResp) {
@@ -1322,7 +1322,7 @@ self.onmessage = async (event) => {
   const msg = event.data;
   try {
     if (msg.type === 'init') {
-      await initSessions(msg.variant || 'v1-int8');
+      await initSessions(msg.variant || 'v1');
       self.postMessage({ type: 'ready', jobId: msg.jobId });
       return;
     }
