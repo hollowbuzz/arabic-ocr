@@ -10,6 +10,9 @@ Live demo: [https://hollowbuzz.github.io/arabic-ocr/](https://hollowbuzz.github.
   - Runs [`ieasybooks-org/waraqa`](https://huggingface.co/ieasybooks-org/waraqa) (Apache-2.0) completely offline in browser Web Workers via ONNX Runtime Web WASM: PP-OCRv5 DBNet line detector (`book/lines.onnx`, 4.8 MB) + Waraqa v1 Arabic line reader (`models/v1.onnx` FP16 24.3 MB default for lossless accuracy vs FP32, or optional `models/v1-int8.onnx` 14.4 MB compact model).
   - Total download is **~29 MB** (FP16 · Best) or **~19 MB** (INT8 · Compact) — cached permanently in browser storage for instant offline startup.
   - Preserves *tashkeel* (diacritics), `ي`/`ى`, `ة`/`ه`, `٠-٩`/`0-9`, and classical Quranic/honorific signs (`﴾ ﴿ ﷺ ﷻ`), with Arabic RTL multi-column/spread reading order and exact UAX #9 BiDi reconstruction.
+- **Shamela (المكتبة الشاملة) `.htm` Book Export**:
+  - Click **Shamela .htm** from any multi-page OCR result or selection to export classic parchment-styled Shamela `.htm` book pages (`#EFEBD6` cards, maroon `.title`/`.punct`, `.PageHead` with printed page numbers `(ص: N)` detected from top or bottom lines, automatic paragraph reflow, numbered items, `(١)` footnote separation, noise/calligraphy filtering, optional book info cover card, and print page breaks).
+  - Includes a **live Shamela preview** right inside the modal, plus **Download `.htm`**, **Open in New Tab**, and **Copy HTML**.
 - **Side-by-Side 2-Tool OCR Diff Comparison**:
   - Click **Compare 2 Tools** to run any two engines/models (Waraqa FP16, Waraqa INT8, Tesseract Arabic, Tesseract Arabic+English) on the current page or cropped selection and view a synchronized RTL word-level diff with timing, word match %, **Ignore tashkeel in diff** toggle, raw text view, Copy/Save, and 1-click **Edit Words** on either result.
 - **Fast Parallel Multi-Page OCR (Waraqa v1 & Tesseract.js)**:

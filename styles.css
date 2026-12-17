@@ -1247,6 +1247,104 @@ html, body {
   padding: 1px 4px;
 }
 
+/* Shamela (.htm) Export Modal */
+.shamela-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 330px 1fr;
+  overflow: hidden;
+}
+
+.shamela-controls {
+  padding: 14px 16px;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.compact-rtl {
+  padding: 6px 9px;
+  font-size: 15px;
+}
+
+.shamela-extra-meta {
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  padding: 8px 0;
+}
+
+.shamela-extra-meta summary {
+  cursor: pointer;
+  color: #93c5fd;
+  font-size: 12px;
+  font-weight: 500;
+  user-select: none;
+}
+
+.shamela-extra-fields {
+  margin-top: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shamela-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.shamela-toggles .checkbox-field {
+  align-items: flex-start;
+  line-height: 1.4;
+}
+
+.shamela-toggles code {
+  background: var(--bg-elevated);
+  padding: 0 4px;
+  border-radius: 4px;
+  color: #93c5fd;
+}
+
+.shamela-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding-top: 4px;
+}
+
+.shamela-preview-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #d4d4d4;
+}
+
+.shamela-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.shamela-preview-frame {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #d4d4d4;
+}
+
 .modal-header {
   display: flex;
   align-items: flex-start;
@@ -1579,8 +1677,23 @@ html, body {
 
   .settings-grid,
   .compare-controls-bar,
-  .compare-panes {
+  .compare-panes,
+  .shamela-layout {
     grid-template-columns: 1fr;
+  }
+
+  .shamela-layout {
+    overflow-y: auto;
+  }
+
+  .shamela-controls {
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    overflow-y: visible;
+  }
+
+  .shamela-preview-pane {
+    min-height: 360px;
   }
 
   .compare-panes {

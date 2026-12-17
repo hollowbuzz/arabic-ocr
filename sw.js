@@ -1,5 +1,5 @@
-const APP_CACHE = 'arabocr-shell-v6';
-const RUNTIME_CACHE = 'arabocr-runtime-v6';
+const APP_CACHE = 'arabocr-shell-v7';
+const RUNTIME_CACHE = 'arabocr-runtime-v7';
 const WARAQA_CACHE_PREFIX = 'arabocr-waraqa-';
 
 const APP_SHELL_URLS = [
@@ -8,6 +8,7 @@ const APP_SHELL_URLS = [
   './styles.css',
   './app.js',
   './pdf-sample.js',
+  './shamela-export.js',
   './waraqa-ocr.js',
   './waraqa-worker.js',
   './manifest.webmanifest',

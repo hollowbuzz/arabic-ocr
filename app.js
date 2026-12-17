@@ -1,5 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
 import { buildSampleArabicPdf } from './pdf-sample.js';
+import { buildShamelaHtml } from './shamela-export.js';
 import {
   WARAQA_VARIANTS,
   getWaraqaCacheStatus,
@@ -200,6 +201,7 @@ const el = {
   wordOutputCount: document.getElementById('word-output-count'),
   btnCopySelection: document.getElementById('btn-copy-selection'),
   btnSaveSelection: document.getElementById('btn-save-selection'),
+  btnExportShamelaSelection: document.getElementById('btn-export-shamela-selection'),
 
   pagesResultView: document.getElementById('pages-result-view'),
   pagesResultTitle: document.getElementById('pages-result-title'),
@@ -207,6 +209,7 @@ const el = {
   btnToggleCombined: document.getElementById('btn-toggle-combined'),
   btnCopyAll: document.getElementById('btn-copy-all'),
   btnSaveAll: document.getElementById('btn-save-all'),
+  btnExportShamela: document.getElementById('btn-export-shamela'),
   pagesCardsContainer: document.getElementById('pages-cards-container'),
   pagesCombinedContainer: document.getElementById('pages-combined-container'),
   textareaCombinedOutput: document.getElementById('textarea-combined-output'),
@@ -275,6 +278,25 @@ const el = {
   btnCompareEditB: document.getElementById('btn-compare-edit-b'),
   btnCompareCopyB: document.getElementById('btn-compare-copy-b'),
   btnCompareSaveB: document.getElementById('btn-compare-save-b'),
+
+  // Shamela (.htm) Export modal
+  shamelaModal: document.getElementById('shamela-modal'),
+  btnCloseShamela: document.getElementById('btn-close-shamela'),
+  inputShamelaTitle: document.getElementById('input-shamela-title'),
+  inputShamelaAuthor: document.getElementById('input-shamela-author'),
+  selectShamelaPagenums: document.getElementById('select-shamela-pagenums'),
+  inputShamelaCategory: document.getElementById('input-shamela-category'),
+  inputShamelaPublisher: document.getElementById('input-shamela-publisher'),
+  inputShamelaEdition: document.getElementById('input-shamela-edition'),
+  chkShamelaReflow: document.getElementById('chk-shamela-reflow'),
+  chkShamelaJunk: document.getElementById('chk-shamela-junk'),
+  chkShamelaHeadings: document.getElementById('chk-shamela-headings'),
+  chkShamelaInfocard: document.getElementById('chk-shamela-infocard'),
+  btnShamelaDownload: document.getElementById('btn-shamela-download'),
+  btnShamelaOpenTab: document.getElementById('btn-shamela-open-tab'),
+  btnShamelaCopyHtml: document.getElementById('btn-shamela-copy-html'),
+  shamelaPreviewMeta: document.getElementById('shamela-preview-meta'),
+  shamelaPreviewFrame: document.getElementById('shamela-preview-frame'),
 
   toast: document.getElementById('toast')
 };
@@ -3289,10 +3311,150 @@ el.btnCompareSaveB.addEventListener('click', () => {
   downloadTextFile(`${base}-p${state.compare.sourcePage}-${tag}.txt`, state.compare.resultB.text);
 });
 
+// ---------- Shamela (.htm) Book Export ----------
+let shamelaSourcePages = [];
+let shamelaGeneratedHtml = '';
+let shamelaPreviewTimer = null;
+
+function defaultBookTitleFromFileName(name) {
+  return (name || 'كتاب')
+    .replace(/\.(pdf|png|jpe?g|webp|gif|bmp|avif)$/i, '')
+    .replace(/[_]+/g, ' ')
+    .trim();
+}
+
+function getCurrentShamelaHtml() {
+  const engineNote =
+    state.engine === 'waraqa'
+      ? `Waraqa v1 (${state.waraqaVariant}) OCR`
+      : `Tesseract.js (${el.selectLang.value}) OCR`;
+
+  return buildShamelaHtml(shamelaSourcePages, {
+    title: el.inputShamelaTitle.value.trim() || defaultBookTitleFromFileName(state.pdfName),
+    author: el.inputShamelaAuthor.value.trim(),
+    category: el.inputShamelaCategory.value.trim(),
+    publisher: el.inputShamelaPublisher.value.trim(),
+    edition: el.inputShamelaEdition.value.trim(),
+    engineNote,
+    includeInfoCard: el.chkShamelaInfocard.checked,
+    reflowParagraphs: el.chkShamelaReflow.checked,
+    filterJunk: el.chkShamelaJunk.checked,
+    highlightHeadings: el.chkShamelaHeadings.checked,
+    pageNumberMode: el.selectShamelaPagenums.value
+  });
+}
+
+function refreshShamelaPreview(immediate = false) {
+  const run = () => {
+    const { html, pageCount } = getCurrentShamelaHtml();
+    shamelaGeneratedHtml = html;
+    el.shamelaPreviewMeta.textContent = `${pageCount} formatted page${pageCount === 1 ? '' : 's'}`;
+    el.shamelaPreviewFrame.srcdoc = html;
+  };
+  clearTimeout(shamelaPreviewTimer);
+  if (immediate) run();
+  else shamelaPreviewTimer = setTimeout(run, 180);
+}
+
+function openShamelaExportModal(source = 'pages') {
+  let pages = [];
+  if (source === 'selection') {
+    const txt = (el.textareaWordOutput.value || '').trim();
+    if (!txt) {
+      showToast('No text to export yet');
+      return;
+    }
+    pages = [{ page: state.wordEditor.sourcePage || state.currentPage || 1, text: txt }];
+  } else {
+    pages = lastMultiPageNumbers
+      .map((p) => state.pageResults.get(p))
+      .filter((e) => e && (e.text || '').trim())
+      .map((e) => ({ page: e.page, text: e.text }));
+    if (!pages.length) {
+      showToast('Run OCR on one or more pages first');
+      return;
+    }
+  }
+
+  shamelaSourcePages = pages;
+
+  // Pre-fill title from filename if user hasn't customized it for this document
+  const suggestedTitle = defaultBookTitleFromFileName(state.pdfName);
+  if (!el.inputShamelaTitle.value.trim() || el.inputShamelaTitle.dataset.docName !== state.pdfName) {
+    el.inputShamelaTitle.value = suggestedTitle;
+    el.inputShamelaTitle.dataset.docName = state.pdfName;
+  }
+
+  el.shamelaModal.classList.remove('hidden');
+  refreshShamelaPreview(true);
+}
+
+function closeShamelaExportModal() {
+  el.shamelaModal.classList.add('hidden');
+}
+
+function downloadShamelaHtm() {
+  const { html } = getCurrentShamelaHtml();
+  shamelaGeneratedHtml = html;
+  const rawTitle = el.inputShamelaTitle.value.trim() || sanitizeBaseName(state.pdfName) || 'book';
+  const safeName = rawTitle.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'book';
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safeName}.htm`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast(`Saved ${safeName}.htm (Shamela format)`);
+}
+
+function openShamelaInNewTab() {
+  const { html } = getCurrentShamelaHtml();
+  shamelaGeneratedHtml = html;
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  window.open(url, '_blank', 'noopener');
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+el.btnExportShamela.addEventListener('click', () => openShamelaExportModal('pages'));
+el.btnExportShamelaSelection.addEventListener('click', () => openShamelaExportModal('selection'));
+el.btnCloseShamela.addEventListener('click', closeShamelaExportModal);
+el.shamelaModal.addEventListener('click', (e) => {
+  if (e.target === el.shamelaModal) closeShamelaExportModal();
+});
+
+[
+  el.inputShamelaTitle,
+  el.inputShamelaAuthor,
+  el.inputShamelaCategory,
+  el.inputShamelaPublisher,
+  el.inputShamelaEdition
+].forEach((inp) => inp.addEventListener('input', () => refreshShamelaPreview(false)));
+
+[
+  el.selectShamelaPagenums,
+  el.chkShamelaReflow,
+  el.chkShamelaJunk,
+  el.chkShamelaHeadings,
+  el.chkShamelaInfocard
+].forEach((ctrl) => ctrl.addEventListener('change', () => refreshShamelaPreview(true)));
+
+el.btnShamelaDownload.addEventListener('click', downloadShamelaHtm);
+el.btnShamelaOpenTab.addEventListener('click', openShamelaInNewTab);
+el.btnShamelaCopyHtml.addEventListener('click', () => {
+  const { html } = getCurrentShamelaHtml();
+  copyToClipboard(html);
+});
+
 // Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (!el.compareModal.classList.contains('hidden')) {
+    if (!el.shamelaModal.classList.contains('hidden')) {
+      closeShamelaExportModal();
+    } else if (!el.compareModal.classList.contains('hidden')) {
       closeCompareModal();
     } else if (!el.offlineModal.classList.contains('hidden')) {
       closeOfflineModal();

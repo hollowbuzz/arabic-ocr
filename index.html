@@ -311,6 +311,7 @@
             <div class="output-actions">
               <button id="btn-copy-selection" class="btn btn-primary btn-sm" type="button">Copy Text</button>
               <button id="btn-save-selection" class="btn btn-secondary btn-sm" type="button">Save .txt</button>
+              <button id="btn-export-shamela-selection" class="btn btn-accent btn-sm" type="button" title="Export formatted as an Al-Maktaba Al-Shamela .htm book page">Shamela .htm</button>
             </div>
           </div>
         </div>
@@ -325,7 +326,8 @@
             <div class="subheader-actions">
               <button id="btn-toggle-combined" class="btn btn-ghost btn-xs" type="button">Combined</button>
               <button id="btn-copy-all" class="btn btn-primary btn-xs" type="button">Copy All</button>
-              <button id="btn-save-all" class="btn btn-secondary btn-xs" type="button">Save .txt</button>
+              <button id="btn-save-all" class="btn btn-secondary btn-xs" type="button">.txt</button>
+              <button id="btn-export-shamela" class="btn btn-accent btn-xs" type="button" title="Export as a classic Shamela (المكتبة الشاملة) .htm book">Shamela .htm</button>
             </div>
           </div>
 
@@ -594,6 +596,94 @@
             </div>
             <div id="compare-diff-b" class="compare-diff-box" dir="rtl"></div>
             <textarea id="compare-raw-b" class="rtl-textarea compare-raw-box hidden" dir="rtl"></textarea>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Shamela (.htm) Book Export Modal -->
+    <div id="shamela-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shamela-modal-title">
+      <div class="modal-card modal-card-wide">
+        <div class="modal-header">
+          <div>
+            <h2 id="shamela-modal-title">Export Shamela Book (.htm)</h2>
+            <p id="shamela-modal-subtitle" class="modal-subtitle">Formats your OCR output into classic Al-Maktaba Al-Shamela (.htm) pages with paragraph reflow, footnotes, and print-ready layout.</p>
+          </div>
+          <button id="btn-close-shamela" class="btn btn-icon" type="button" aria-label="Close Shamela export">&times;</button>
+        </div>
+
+        <div class="shamela-layout">
+          <div class="shamela-controls">
+            <label class="field-stack">
+              <span>اسم الكتاب (Book Title)</span>
+              <input id="input-shamela-title" class="rtl-input compact-rtl" dir="rtl" type="text" placeholder="عنوان الكتاب..." />
+            </label>
+
+            <label class="field-stack">
+              <span>المؤلف (Author — optional)</span>
+              <input id="input-shamela-author" class="rtl-input compact-rtl" dir="rtl" type="text" placeholder="اسم المؤلف..." />
+            </label>
+
+            <label class="field-stack">
+              <span>Page Numbering (ص: N)</span>
+              <select id="select-shamela-pagenums">
+                <option value="auto" selected>Auto-detect printed page #</option>
+                <option value="auto-fallback-pdf">Auto-detect (fallback to PDF #)</option>
+                <option value="pdf">Always use PDF page #</option>
+                <option value="none">No page numbers</option>
+              </select>
+            </label>
+
+            <details class="shamela-extra-meta">
+              <summary>More Book Card Metadata (optional)</summary>
+              <div class="shamela-extra-fields">
+                <label class="field-stack">
+                  <span>القسم (Category)</span>
+                  <input id="input-shamela-category" class="rtl-input compact-rtl" dir="rtl" type="text" placeholder="مثلاً: الآداب والأخلاق" />
+                </label>
+                <label class="field-stack">
+                  <span>الناشر (Publisher)</span>
+                  <input id="input-shamela-publisher" class="rtl-input compact-rtl" dir="rtl" type="text" placeholder="دار النشر..." />
+                </label>
+                <label class="field-stack">
+                  <span>الطبعة (Edition)</span>
+                  <input id="input-shamela-edition" class="rtl-input compact-rtl" dir="rtl" type="text" placeholder="الأولى..." />
+                </label>
+              </div>
+            </details>
+
+            <div class="shamela-toggles">
+              <label class="checkbox-field">
+                <input id="chk-shamela-reflow" type="checkbox" checked />
+                <span>Reflow lines into paragraphs &amp; split footnotes <code>(١)</code></span>
+              </label>
+              <label class="checkbox-field">
+                <input id="chk-shamela-junk" type="checkbox" checked />
+                <span>Filter decorative calligraphy / OCR noise lines</span>
+              </label>
+              <label class="checkbox-field">
+                <input id="chk-shamela-headings" type="checkbox" checked />
+                <span>Highlight headings in maroon (<code>.title</code>)</span>
+              </label>
+              <label class="checkbox-field">
+                <input id="chk-shamela-infocard" type="checkbox" checked />
+                <span>Include Shamela cover / book info card</span>
+              </label>
+            </div>
+
+            <div class="shamela-export-actions">
+              <button id="btn-shamela-download" class="btn btn-primary btn-sm" type="button">Download .htm</button>
+              <button id="btn-shamela-open-tab" class="btn btn-accent btn-sm" type="button">Open in New Tab</button>
+              <button id="btn-shamela-copy-html" class="btn btn-secondary btn-sm" type="button">Copy HTML</button>
+            </div>
+          </div>
+
+          <div class="shamela-preview-pane">
+            <div class="shamela-preview-header">
+              <span>Live Shamela Preview</span>
+              <span id="shamela-preview-meta" class="meta-text">0 pages</span>
+            </div>
+            <iframe id="shamela-preview-frame" class="shamela-preview-frame" title="Shamela Book Preview" sandbox="allow-same-origin"></iframe>
           </div>
         </div>
       </div>
