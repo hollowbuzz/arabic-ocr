@@ -43,6 +43,9 @@
         <button id="btn-sample-pdf" class="btn btn-secondary" type="button" title="Generate a 3-page scanned Arabic PDF in the browser to test OCR immediately">
           Sample PDF
         </button>
+        <button id="btn-open-tutorial" class="btn btn-secondary" type="button" title="Step-by-step guide on how to use ArabOCR PDF and how it works">
+          Tutorial
+        </button>
       </div>
 
       <div class="topbar-group nav-group" id="viewer-controls">
@@ -177,6 +180,7 @@
             <div class="empty-actions">
               <label class="btn btn-primary" for="pdf-file-input">Open PDF / Images</label>
               <button id="btn-sample-pdf-empty" class="btn btn-secondary" type="button">Load Sample Arabic PDF</button>
+              <button id="btn-open-tutorial-empty" class="btn btn-secondary" type="button">How to Use (Tutorial)</button>
               <button id="btn-open-offline-empty" class="btn btn-accent" type="button">Offline &amp; Speed Setup</button>
             </div>
             <p class="privacy-note">100% client-side PWA — files never leave your device.</p>
@@ -230,7 +234,7 @@
         <div id="ocr-empty-state" class="ocr-empty-state">
           <h3>Ready for Arabic OCR</h3>
           <ul>
-            <li><strong>Whole PDF &amp; Selected Pages:</strong> Runs multiple pages concurrently using a parallel Tesseract.js worker pool and continues even when you switch tabs or windows.</li>
+            <li><strong>Whole PDF &amp; Selected Pages:</strong> Runs multiple pages concurrently using parallel workers (Waraqa v1 or Tesseract.js) and continues even when you switch tabs or windows.</li>
             <li><strong>Select Pages:</strong> Check pages in the Pages list or enter a range like <code>1, 3-5</code>.</li>
             <li><strong>Page Selection (Image):</strong> Tap <em>Select Area</em>, drag over any region, then edit words and trim words before or after before copying or saving.</li>
           </ul>
@@ -718,6 +722,227 @@
             </div>
             <iframe id="shamela-preview-frame" class="shamela-preview-frame" title="Shamela Book Preview" sandbox="allow-same-origin"></iframe>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tutorial & Guide Modal -->
+    <div id="tutorial-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tutorial-modal-title">
+      <div class="modal-card modal-card-tutorial">
+        <div class="modal-header">
+          <div>
+            <h2 id="tutorial-modal-title">How to Use ArabOCR PDF</h2>
+            <p class="modal-subtitle">A simple, non-technical guide to reading Arabic PDFs &amp; images — and a quick peek at how it works.</p>
+          </div>
+          <button id="btn-close-tutorial" class="btn btn-icon" type="button" aria-label="Close tutorial">&times;</button>
+        </div>
+
+        <nav class="tutorial-nav" aria-label="Tutorial sections">
+          <button class="tutorial-nav-pill active" type="button" data-tutorial-target="tut-quickstart">Quick Start</button>
+          <button class="tutorial-nav-pill" type="button" data-tutorial-target="tut-modes">3 Ways to Scan</button>
+          <button class="tutorial-nav-pill" type="button" data-tutorial-target="tut-editor">Edit &amp; Trim Words</button>
+          <button class="tutorial-nav-pill" type="button" data-tutorial-target="tut-shamela">Multi-Page &amp; Shamela</button>
+          <button class="tutorial-nav-pill" type="button" data-tutorial-target="tut-compare">Compare Tools</button>
+          <button class="tutorial-nav-pill" type="button" data-tutorial-target="tut-settings">Settings Guide</button>
+          <button class="tutorial-nav-pill" type="button" data-tutorial-target="tut-how">How It Works</button>
+          <button class="tutorial-nav-pill" type="button" data-tutorial-target="tut-mobile">iPad &amp; Mobile</button>
+        </nav>
+
+        <div id="tutorial-body" class="modal-body tutorial-body">
+          <!-- 1. Quick Start -->
+          <section id="tut-quickstart" class="tut-section">
+            <div class="tut-section-heading">
+              <span class="tut-badge">1</span>
+              <h3>Quick Start in 3 Easy Steps</h3>
+            </div>
+            <p class="tut-lead">Turn any scanned Arabic book, PDF, screenshot, or photo into editable, searchable Arabic text in seconds.</p>
+            <div class="tut-steps-grid">
+              <div class="tut-step-card">
+                <div class="tut-step-num">Step 1</div>
+                <h4>Open Your File</h4>
+                <p>Click <strong>Open PDF / Image</strong> at the top, drag &amp; drop files anywhere on the screen, or paste a screenshot with <code>Cmd/Ctrl + V</code>. Want to test first? Click <strong>Sample PDF</strong>.</p>
+              </div>
+              <div class="tut-step-card">
+                <div class="tut-step-num">Step 2</div>
+                <h4>Read the Arabic Text</h4>
+                <p>Choose to read <strong>one cropped area</strong>, a few <strong>selected pages</strong>, or the <strong>whole PDF</strong> at once using the buttons on the right panel.</p>
+              </div>
+              <div class="tut-step-card">
+                <div class="tut-step-num">Step 3</div>
+                <h4>Edit, Copy, or Save</h4>
+                <p>Fix any word with one tap, trim extra words before or after a quote, then <strong>Copy</strong>, download a plain <strong>.txt</strong> file, or export a formatted <strong>Shamela .htm</strong> book.</p>
+              </div>
+            </div>
+          </section>
+
+          <!-- 2. 3 Ways to Scan -->
+          <section id="tut-modes" class="tut-section">
+            <div class="tut-section-heading">
+              <span class="tut-badge">2</span>
+              <h3>Three Ways to Scan</h3>
+            </div>
+            <div class="tut-cards-stack">
+              <div class="tut-feature-card">
+                <div class="tut-feature-icon">&#9986;</div>
+                <div>
+                  <h4>Grab a Specific Quote or Paragraph (<em>OCR Selection</em>)</h4>
+                  <p>Click <strong>&#9986; Select Area</strong> in the toolbar, then drag a box over just the lines you want (works with mouse, finger, or Apple Pencil). Click <strong>OCR Selection</strong> to read only that box and open the word editor.</p>
+                </div>
+              </div>
+              <div class="tut-feature-card">
+                <div class="tut-feature-icon">&#9745;</div>
+                <div>
+                  <h4>Read Specific Pages (<em>OCR Selected</em>)</h4>
+                  <p>Tick the pages you want in the left <strong>Pages</strong> panel — or type a range like <code>1, 3-5, 10</code> and click <strong>Apply</strong>. Then click <strong>OCR Selected</strong>.</p>
+                </div>
+              </div>
+              <div class="tut-feature-card">
+                <div class="tut-feature-icon">&#128214;</div>
+                <div>
+                  <h4>Read an Entire Book (<em>OCR Whole PDF</em>)</h4>
+                  <p>Click <strong>OCR Whole PDF</strong> to read every page automatically. It reads several pages at the same time for speed, and keeps working even if you switch to another browser tab or window.</p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 3. Edit & Trim Words -->
+          <section id="tut-editor" class="tut-section">
+            <div class="tut-section-heading">
+              <span class="tut-badge">3</span>
+              <h3>Editing &amp; Trimming Words</h3>
+            </div>
+            <p class="tut-lead">Whenever you scan a cropped area — or click <strong>Edit Words</strong> on any scanned page — every word becomes a clickable right-to-left pill so you can clean up quotes effortlessly.</p>
+            <ul class="tut-list">
+              <li><strong>Fix a word:</strong> Tap any word pill to edit it in the box above (or double-click a word to edit it right in place).</li>
+              <li><strong>Add a missing word:</strong> Select a nearby word and click <strong>+ Before</strong> or <strong>+ After</strong>.</li>
+              <li><strong>Cut extra text around a quote:</strong> Click where your quote starts and press <strong>&#9986; Trim Before</strong>. Click where it ends and press <strong>Trim After &#9986;</strong>.</li>
+              <li><strong>Select several words at once:</strong> Hold <code>Shift</code> and click the first and last word — or on iPad/phone tap <strong>Range: On</strong>, then tap the start word and end word. From there you can click <strong>Keep Only</strong> or <strong>Delete</strong>.</li>
+              <li><strong>Made a mistake?</strong> Click <strong>Undo</strong> to step back, or <strong>Restore All</strong> to reset back to the original scan.</li>
+            </ul>
+            <div class="tut-tip">
+              <strong>Tip:</strong> When viewing a cropped image, tap any word in the <em>Cropped Image Preview</em> (with <strong>Word Boxes</strong> checked) to jump straight to that word pill.
+            </div>
+          </section>
+
+          <!-- 4. Multi-Page & Shamela Export -->
+          <section id="tut-shamela" class="tut-section">
+            <div class="tut-section-heading">
+              <span class="tut-badge">4</span>
+              <h3>Reading Books &amp; Exporting to Shamela (.htm)</h3>
+            </div>
+            <p class="tut-lead">After scanning multiple pages, use the three tabs at the top of the right panel to stay organized:</p>
+            <div class="tut-mini-grid">
+              <div class="tut-mini-card">
+                <strong>Current Page</strong>
+                <p>Follows the page you are looking at in the PDF viewer. Flip a page in the PDF and its OCR text updates automatically.</p>
+              </div>
+              <div class="tut-mini-card">
+                <strong>Pages List</strong>
+                <p>Browse every scanned page in a compact list, search by word or page number, expand any page, or open <em>Edit Words</em>.</p>
+              </div>
+              <div class="tut-mini-card">
+                <strong>Combined</strong>
+                <p>All pages merged into one clean text box — ideal for quick copying or saving as a single <code>.txt</code> file.</p>
+              </div>
+            </div>
+            <div class="tut-callout">
+              <h4>Exporting as a Shamela Book (<code>Shamela .htm</code>)</h4>
+              <p>Click the green <strong>Shamela .htm</strong> button to turn your scanned pages into a classic <strong>Al-Maktaba Al-Shamela</strong> formatted HTML book — complete with warm cream pages, book title &amp; author cover card, detected page numbers (<code>ص: N</code>), reflowed paragraphs, and separated footnotes.</p>
+              <p>You get a <strong>live preview</strong> right inside the modal before you download, open in a new tab, or print.</p>
+            </div>
+          </section>
+
+          <!-- 5. Compare 2 Tools -->
+          <section id="tut-compare" class="tut-section">
+            <div class="tut-section-heading">
+              <span class="tut-badge">5</span>
+              <h3>Comparing Two Readers Side by Side</h3>
+            </div>
+            <p class="tut-lead">Have a tricky or faded page and want to double-check accuracy?</p>
+            <ul class="tut-list">
+              <li>Click <strong>&#8644; Compare 2 Tools (Side-by-Side Diff)</strong> on the right panel.</li>
+              <li>Pick any two tools — for example, <em>Waraqa v1 (Best)</em> vs <em>Tesseract (Arabic)</em> — and click <strong>Run Comparison</strong>.</li>
+              <li>Words that differ are highlighted side by side so you can spot mistakes instantly. Turn on <strong>Ignore tashkeel</strong> if you only want to compare the letters themselves.</li>
+              <li>Click <strong>Edit Words</strong> or <strong>Copy</strong> on whichever side looks better.</li>
+            </ul>
+          </section>
+
+          <!-- 6. Settings Guide -->
+          <section id="tut-settings" class="tut-section">
+            <div class="tut-section-heading">
+              <span class="tut-badge">6</span>
+              <h3>Top Bar Settings Made Simple</h3>
+            </div>
+            <div class="tut-settings-grid">
+              <div class="tut-setting-item">
+                <strong>Engine</strong>
+                <p><strong>Waraqa v1 (Default)</strong> is specially trained for Arabic books and classical print (including harakat/tashkeel). Switch to <strong>Tesseract.js</strong> if your page mixes Arabic and English together.</p>
+              </div>
+              <div class="tut-setting-item">
+                <strong>Model (Waraqa)</strong>
+                <p><strong>FP16 · Best (29 MB)</strong> gives the highest reading accuracy. <strong>INT8 · Compact (19 MB)</strong> uses less memory on older phones.</p>
+              </div>
+              <div class="tut-setting-item">
+                <strong>Quality</strong>
+                <p><strong>Fast (2x)</strong> is ideal for most clear PDFs. Switch to <strong>High (2.5x)</strong> or <strong>Ultra (3x)</strong> for very small print, dense footnotes, or tiny page numbers.</p>
+              </div>
+              <div class="tut-setting-item">
+                <strong>Workers &amp; Enhance</strong>
+                <p>Leave <strong>Workers</strong> on <em>Auto</em> so the app picks the best speed for your device. Turn on <strong>Enhance</strong> only for faded, yellowed, or low-contrast scans.</p>
+              </div>
+            </div>
+            <div class="tut-tip">
+              <strong>Background Progress:</strong> Scanning a long book? You can safely switch to another tab or app — the browser tab title shows live progress (like <code>42% · ArabOCR PDF</code>) while it keeps working.
+            </div>
+          </section>
+
+          <!-- 7. How It Works (Non-Technical) -->
+          <section id="tut-how" class="tut-section">
+            <div class="tut-section-heading">
+              <span class="tut-badge">7</span>
+              <h3>How It Works (In Plain English)</h3>
+            </div>
+            <div class="tut-privacy-banner">
+              <strong>100% Private &amp; On Your Device:</strong> Your PDFs and images are <em>never</em> uploaded to any server or cloud. Everything happens directly inside your own browser.
+            </div>
+            <p class="tut-lead">When you ask ArabOCR PDF to read a page, it works much like a human reader in two quick steps:</p>
+            <div class="tut-flow">
+              <div class="tut-flow-step">
+                <div class="tut-flow-label">Step A · Finding the Lines</div>
+                <p>First, the app turns the PDF page into a crisp picture and looks for where each line of text sits — organizing them from top to bottom and right to left (including two-column layouts and poetry).</p>
+              </div>
+              <div class="tut-flow-arrow" aria-hidden="true">&#8594;</div>
+              <div class="tut-flow-step">
+                <div class="tut-flow-label">Step B · Reading Each Line</div>
+                <p>Next, a compact built-in Arabic reading model looks at each line strip one by one and translates the letter shapes and vowel marks (<em>tashkeel</em>) into real editable Arabic text.</p>
+              </div>
+            </div>
+            <div class="tut-callout">
+              <h4>How Does It Work Offline?</h4>
+              <p>The very first time you scan with Waraqa (or click <strong>Offline &amp; Models &rarr; Download</strong>), your browser saves the small reading model (~29 MB) right inside your device's storage — just like saving a song for offline listening.</p>
+              <p>After that one-time download, you can turn off Wi-Fi, travel on a plane, or install ArabOCR PDF as a standalone app and scan books with zero internet connection.</p>
+            </div>
+          </section>
+
+          <!-- 8. iPad & Mobile -->
+          <section id="tut-mobile" class="tut-section">
+            <div class="tut-section-heading">
+              <span class="tut-badge">8</span>
+              <h3>Tips for iPad &amp; Mobile</h3>
+            </div>
+            <ul class="tut-list">
+              <li><strong>Switch views easily:</strong> On phones, use the bottom bar to move between <strong>Pages</strong>, <strong>PDF</strong>, and <strong>OCR</strong>. On iPads, tap the <code>&#9776;</code> menu button at the top-left to slide open the Pages list.</li>
+              <li><strong>Apple Pencil &amp; Touch Selection:</strong> Tap <strong>&#9986; Select Area</strong> and drag straight across any paragraph with your finger or Apple Pencil.</li>
+              <li><strong>Touch Range Trimming:</strong> In the Word Editor, tap <strong>Range: On</strong>, tap the first word, then tap the last word to highlight a phrase without needing a keyboard.</li>
+              <li><strong>Install as an App:</strong> On iPhone or iPad (Safari), tap the <strong>Share</strong> icon and choose <strong>Add to Home Screen</strong>. On Chrome/Edge desktop or Android, click <strong>Install App</strong> in the top bar.</li>
+            </ul>
+          </section>
+        </div>
+
+        <div class="tutorial-footer">
+          <button id="btn-tutorial-try-sample" class="btn btn-secondary btn-sm" type="button">Try Now with Sample PDF</button>
+          <button id="btn-tutorial-done" class="btn btn-primary btn-sm" type="button">Got It</button>
         </div>
       </div>
     </div>

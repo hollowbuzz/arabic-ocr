@@ -144,6 +144,13 @@ const el = {
   btnOpenOffline: document.getElementById('btn-open-offline'),
   offlineStatusDot: document.getElementById('offline-status-dot'),
   btnInstallPwa: document.getElementById('btn-install-pwa'),
+  btnOpenTutorial: document.getElementById('btn-open-tutorial'),
+  btnOpenTutorialEmpty: document.getElementById('btn-open-tutorial-empty'),
+  tutorialModal: document.getElementById('tutorial-modal'),
+  btnCloseTutorial: document.getElementById('btn-close-tutorial'),
+  btnTutorialDone: document.getElementById('btn-tutorial-done'),
+  btnTutorialTrySample: document.getElementById('btn-tutorial-try-sample'),
+  tutorialBody: document.getElementById('tutorial-body'),
 
   selectedPagesBadge: document.getElementById('selected-pages-badge'),
   inputPageRange: document.getElementById('input-page-range'),
@@ -3695,10 +3702,73 @@ el.btnShamelaCopyHtml.addEventListener('click', () => {
   copyToClipboard(html);
 });
 
+// ---------- Tutorial & Guide Modal ----------
+const tutorialNavPills = Array.from(document.querySelectorAll('.tutorial-nav-pill'));
+
+function setActiveTutorialPill(targetId) {
+  for (const pill of tutorialNavPills) {
+    pill.classList.toggle('active', pill.dataset.tutorialTarget === targetId);
+  }
+}
+
+function openTutorialModal(sectionId = 'tut-quickstart') {
+  el.tutorialModal.classList.remove('hidden');
+  setActiveTutorialPill(sectionId);
+  if (el.tutorialBody) {
+    if (sectionId === 'tut-quickstart') {
+      el.tutorialBody.scrollTop = 0;
+    } else {
+      const target = document.getElementById(sectionId);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+}
+
+function closeTutorialModal() {
+  el.tutorialModal.classList.add('hidden');
+}
+
+el.btnOpenTutorial.addEventListener('click', () => openTutorialModal());
+el.btnOpenTutorialEmpty.addEventListener('click', () => openTutorialModal());
+el.btnCloseTutorial.addEventListener('click', closeTutorialModal);
+el.btnTutorialDone.addEventListener('click', closeTutorialModal);
+el.tutorialModal.addEventListener('click', (e) => {
+  if (e.target === el.tutorialModal) closeTutorialModal();
+});
+el.btnTutorialTrySample.addEventListener('click', () => {
+  closeTutorialModal();
+  handleLoadSamplePdf();
+});
+
+tutorialNavPills.forEach((pill) => {
+  pill.addEventListener('click', () => {
+    const id = pill.dataset.tutorialTarget;
+    setActiveTutorialPill(id);
+    const section = document.getElementById(id);
+    if (section) section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+});
+
+if (el.tutorialBody) {
+  el.tutorialBody.addEventListener('scroll', () => {
+    const sections = Array.from(el.tutorialBody.querySelectorAll('.tut-section'));
+    const bodyTop = el.tutorialBody.getBoundingClientRect().top;
+    let activeId = sections[0]?.id || 'tut-quickstart';
+    for (const sec of sections) {
+      if (sec.getBoundingClientRect().top - bodyTop <= 72) {
+        activeId = sec.id;
+      }
+    }
+    setActiveTutorialPill(activeId);
+  }, { passive: true });
+}
+
 // Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (!el.shamelaModal.classList.contains('hidden')) {
+    if (!el.tutorialModal.classList.contains('hidden')) {
+      closeTutorialModal();
+    } else if (!el.shamelaModal.classList.contains('hidden')) {
       closeShamelaExportModal();
     } else if (!el.compareModal.classList.contains('hidden')) {
       closeCompareModal();
