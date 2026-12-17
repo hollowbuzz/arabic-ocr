@@ -3551,6 +3551,7 @@ el.btnCompareSaveB.addEventListener('click', () => {
 
 // ---------- Shamela (.htm) Book Export ----------
 let shamelaSourcePages = [];
+let shamelaTotalPageCount = 0;
 let shamelaGeneratedHtml = '';
 let shamelaPreviewTimer = null;
 
@@ -3564,7 +3565,9 @@ function defaultBookTitleFromFileName(name) {
 function getCurrentShamelaHtml() {
   const engineNote =
     state.engine === 'waraqa'
-      ? `Waraqa v1 (${state.waraqaVariant}) OCR`
+      ? state.waraqaVariant === 'v1'
+        ? 'Waraqa v1 OCR'
+        : 'Waraqa v1 (INT8) OCR'
       : `Tesseract.js (${el.selectLang.value}) OCR`;
 
   return buildShamelaHtml(shamelaSourcePages, {
@@ -3574,6 +3577,7 @@ function getCurrentShamelaHtml() {
     publisher: el.inputShamelaPublisher.value.trim(),
     edition: el.inputShamelaEdition.value.trim(),
     engineNote,
+    totalPageCount: shamelaTotalPageCount || shamelaSourcePages.length,
     includeInfoCard: el.chkShamelaInfocard.checked,
     reflowParagraphs: el.chkShamelaReflow.checked,
     filterJunk: el.chkShamelaJunk.checked,
@@ -3596,6 +3600,7 @@ function refreshShamelaPreview(immediate = false) {
 
 function openShamelaExportModal(source = 'pages') {
   let pages = [];
+  let totalCount = 0;
   if (source === 'selection') {
     const txt = (el.textareaWordOutput.value || '').trim();
     if (!txt) {
@@ -3603,7 +3608,9 @@ function openShamelaExportModal(source = 'pages') {
       return;
     }
     pages = [{ page: state.wordEditor.sourcePage || state.currentPage || 1, text: txt }];
+    totalCount = 1;
   } else {
+    totalCount = lastMultiPageNumbers.length;
     pages = lastMultiPageNumbers
       .map((p) => state.pageResults.get(p))
       .filter((e) => e && (e.text || '').trim())
@@ -3615,6 +3622,7 @@ function openShamelaExportModal(source = 'pages') {
   }
 
   shamelaSourcePages = pages;
+  shamelaTotalPageCount = totalCount;
 
   // Pre-fill title from filename if user hasn't customized it for this document
   const suggestedTitle = defaultBookTitleFromFileName(state.pdfName);

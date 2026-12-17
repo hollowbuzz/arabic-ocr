@@ -65,7 +65,6 @@ function escHtml(str) {
 
 const SHAMELA_CSS = `@media all
 {
-
 body
 {
 direction: rtl;
@@ -73,21 +72,15 @@ background-color: #D4D4D4;
 line-height: 2;
 font: bold 18pt "Traditional Naskh", "Amiri", "Noto Naskh Arabic", "Geeza Pro", serif;
 text-align: center;
-margin: 0;
-padding: 0 12px 32px;
 }
-
 hr {clear:both; color: #221122;}
 p {margin: 0px;}
 .title {color: #800000;}
-.punct {color: #800000;}
 .footnote, .PageHead {font: bold 16pt "Traditional Naskh", "Amiri", "Noto Naskh Arabic", "Geeza Pro", serif; color: #464646;}
 .PageHead {font-style: italic}
 .PartName {float:right;}
 .PageNumber {float:left;}
-
 .Main {text-align:right; margin: 0 auto; max-width: 780px;}
-
 .PageText
 {
 text-align: justify;
@@ -98,36 +91,17 @@ border: solid 1px gray;
 border-right-width: 4px;
 border-bottom-width: 4px;
 }
-
-Table
-{
-background-color: #800000;
-width: 90%;
 }
-
-TD {background-color: #fefbe7; padding: 0px 10px 0px 10px; vertical-align:middle;}
-TH {background-color: #e3e1cf; padding: 0px 10px 0px 10px; text-align:center; vertical-align:middle;}
-}
-
 @media (max-width: 720px)
 {
-body {font-size: 15pt; padding: 0 6px 24px;}
+body {font-size: 15pt; margin: 0; padding: 0 6px 24px;}
 .footnote, .PageHead {font-size: 13pt;}
 .PageText {padding: 28px 22px;}
 }
-
 @media print
 {
-body {background-color: #FFFFFF; padding: 0;}
-.Main {width:650px; max-width:none;}
-.PageText
-{
-page-break-before:always;
-border-width:0px;
-margin:0px;
-padding:1px;
-background-color:#FFFFFF;
-}
+.Main {width:650px;}
+.PageText {page-break-before:always; border-width:0px; margin:0px; padding:1px;}
 }`;
 
 /**
@@ -138,7 +112,7 @@ function formatShamelaPage(pageEntry, opts) {
     title,
     reflowParagraphs = true,
     filterJunk = true,
-    highlightHeadings = true,
+    highlightHeadings = false,
     pageNumberMode = 'auto' // 'auto' | 'auto-fallback-pdf' | 'pdf' | 'none'
   } = opts;
 
@@ -149,12 +123,16 @@ function formatShamelaPage(pageEntry, opts) {
 
   if (!raw.length) return null;
 
-  // Detect printed page number from first line OR last line
+  // Detect printed page number from first line (or last line on non-TOC pages)
   let printed = null;
   if (pageNumberMode === 'auto' || pageNumberMode === 'auto-fallback-pdf') {
     printed = extractPrintedPageNumber(raw[0]);
     if (!printed && raw.length > 1) {
-      printed = extractPrintedPageNumber(raw[raw.length - 1]);
+      // Only fall back to the bottom line if this isn't a multi-number TOC page
+      const numOnlyCount = raw.filter((l) => RE_ONLY_NUM.test(l) && RE_HAS_DIGIT.test(l)).length;
+      if (numOnlyCount <= 2) {
+        printed = extractPrintedPageNumber(raw[raw.length - 1]);
+      }
     }
   }
   if (!printed && (pageNumberMode === 'pdf' || pageNumberMode === 'auto-fallback-pdf')) {
@@ -213,10 +191,10 @@ function formatShamelaPage(pageEntry, opts) {
     if (itemMatch) {
       const prefix = itemMatch[1];
       const rest = p.slice(itemMatch[0].length);
-      return `&#8204;<span class="punct">&#8204;${escHtml(prefix)}</span> ${escHtml(rest)}`;
+      return `<span class="punct">${escHtml(prefix)}</span> ${escHtml(rest)}`;
     }
     if (highlightHeadings && p.length <= 75 && RE_HEADING.test(p) && !/[.،]/.test(p)) {
-      return `&#8204;<span class="title">&#8204;${escHtml(p)}</span>`;
+      return `<span class="title">${escHtml(p)}</span>`;
     }
     return escHtml(p);
   };
@@ -251,11 +229,12 @@ export function buildShamelaHtml(pages, options = {}) {
     category = '',
     publisher = '',
     edition = '',
-    engineNote = 'Waraqa / Tesseract OCR',
+    engineNote = 'Waraqa v1 OCR',
+    totalPageCount = null,
     includeInfoCard = true,
     reflowParagraphs = true,
     filterJunk = true,
-    highlightHeadings = true,
+    highlightHeadings = false,
     pageNumberMode = 'auto'
   } = options;
 
@@ -266,6 +245,8 @@ export function buildShamelaHtml(pages, options = {}) {
   const cleanEdition = (edition || '').trim();
 
   const sortedPages = [...pages].sort((a, b) => a.page - b.page);
+  const reportedTotalPages =
+    Number.isFinite(totalPageCount) && totalPageCount > 0 ? totalPageCount : sortedPages.length;
   const blocks = [];
 
   for (const entry of sortedPages) {
@@ -286,16 +267,12 @@ export function buildShamelaHtml(pages, options = {}) {
       `<span class='title'>${escHtml(cleanTitle)}&nbsp;&nbsp;&nbsp;</span>` +
         (cleanAuthor ? `<span class='footnote'>(${escHtml(cleanAuthor)})</span>` : '')
     );
-    if (cleanCategory) {
-      parts.push(`<p><span class='title'>القسم:</span> ${escHtml(cleanCategory)}`);
-    }
-    parts.push(
-      `<table width='100%' cellspacing='0' cellpadding='0' border='0' style='border-collapse:collapse'>` +
-        `<tr><td style='border-bottom:1px solid #464646; font-size:1px; line-height:1px; padding:0 0;'></td></tr></table>`
-    );
     parts.push(`<p><span class='title'>الكتاب<span class="punct">:</span></span> ${escHtml(cleanTitle)}`);
     if (cleanAuthor) {
       parts.push(`<p><span class='title'>المؤلف<span class="punct">:</span></span> ${escHtml(cleanAuthor)}`);
+    }
+    if (cleanCategory) {
+      parts.push(`<p><span class='title'>القسم<span class="punct">:</span></span> ${escHtml(cleanCategory)}`);
     }
     if (cleanPublisher) {
       parts.push(`<p><span class='title'>الناشر<span class="punct">:</span></span> ${escHtml(cleanPublisher)}`);
@@ -304,7 +281,7 @@ export function buildShamelaHtml(pages, options = {}) {
       parts.push(`<p><span class='title'>الطبعة<span class="punct">:</span></span> ${escHtml(cleanEdition)}`);
     }
     parts.push(
-      `<p><span class='title'>عدد الصفحات<span class="punct">:</span></span> ${sortedPages.length}`
+      `<p><span class='title'>عدد الصفحات<span class="punct">:</span></span> ${reportedTotalPages}`
     );
     parts.push(
       `<p><span class="punct">[</span>نص مستخرج آلياً بواسطة ${escHtml(engineNote)}<span class="punct">]</span>`

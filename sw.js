@@ -1,5 +1,5 @@
-const APP_CACHE = 'arabocr-shell-v8';
-const RUNTIME_CACHE = 'arabocr-runtime-v8';
+const APP_CACHE = 'arabocr-shell-v9';
+const RUNTIME_CACHE = 'arabocr-runtime-v9';
 const WARAQA_CACHE_PREFIX = 'arabocr-waraqa-';
 
 const APP_SHELL_URLS = [
