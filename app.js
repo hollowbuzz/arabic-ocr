@@ -81,7 +81,11 @@ const state = {
   // OCR results: Map<pageNum, { page, text, words }>
   pageResults: new Map(),
   activeResultMode: null, // 'selection' | 'pages' | 'single-page-words'
-  combinedView: false,
+  pagesViewMode: 'single', // 'single' | 'list' | 'combined'
+  activeResultPage: null,
+  expandedResultPages: new Set(),
+  pagesSearchQuery: '',
+  hideEmptyPages: true,
 
   // Word Editor state
   wordEditor: {
@@ -206,7 +210,17 @@ const el = {
   pagesResultView: document.getElementById('pages-result-view'),
   pagesResultTitle: document.getElementById('pages-result-title'),
   pagesResultMeta: document.getElementById('pages-result-meta'),
-  btnToggleCombined: document.getElementById('btn-toggle-combined'),
+  pagesViewTabs: document.getElementById('pages-view-tabs'),
+  pagesSingleContainer: document.getElementById('pages-single-container'),
+  btnResultPrev: document.getElementById('btn-result-prev'),
+  btnResultNext: document.getElementById('btn-result-next'),
+  selectResultPage: document.getElementById('select-result-page'),
+  btnSingleEditWords: document.getElementById('btn-single-edit-words'),
+  btnSingleCopy: document.getElementById('btn-single-copy'),
+  textareaSinglePage: document.getElementById('textarea-single-page'),
+  pagesListWrapper: document.getElementById('pages-list-wrapper'),
+  inputPagesSearch: document.getElementById('input-pages-search'),
+  chkHideEmptyPages: document.getElementById('chk-hide-empty-pages'),
   btnCopyAll: document.getElementById('btn-copy-all'),
   btnSaveAll: document.getElementById('btn-save-all'),
   btnExportShamela: document.getElementById('btn-export-shamela'),
@@ -833,6 +847,10 @@ async function loadImageFiles(files) {
     state.selectedPages = new Set(Array.from({ length: loaded.length }, (_, i) => i + 1));
     state.selectionRect = null;
     state.pageResults.clear();
+    state.activeResultPage = null;
+    state.expandedResultPages.clear();
+    state.pagesSearchQuery = '';
+    el.inputPagesSearch.value = '';
 
     el.docName.textContent = state.pdfName;
     el.totalPages.textContent = String(state.numPages);
@@ -879,6 +897,10 @@ async function loadPdfData(uint8Array, fileName) {
     state.selectedPages = new Set([1]);
     state.selectionRect = null;
     state.pageResults.clear();
+    state.activeResultPage = null;
+    state.expandedResultPages.clear();
+    state.pagesSearchQuery = '';
+    el.inputPagesSearch.value = '';
 
     el.docName.textContent = fileName;
     el.totalPages.textContent = String(pdfDoc.numPages);
@@ -1000,6 +1022,17 @@ async function renderCurrentPage() {
 
   updatePageListActiveState();
   renderSelectionBoxUI();
+
+  // Keep single-page OCR reader synced when flipping pages in the PDF viewer
+  if (state.activeResultMode === 'pages' && state.pageResults.has(state.currentPage)) {
+    state.activeResultPage = state.currentPage;
+    syncSinglePageResultUI();
+    if (state.pagesViewMode === 'list') {
+      el.pagesCardsContainer.querySelectorAll('.page-result-card').forEach((card) => {
+        card.classList.toggle('active-pdf-page', Number(card.dataset.page) === state.currentPage);
+      });
+    }
+  }
 }
 
 async function fitZoomToWidth() {
@@ -2367,90 +2400,237 @@ el.cropPreviewCanvas.addEventListener('click', (e) => {
   }
 });
 
-// ---------- Multi-Page Result Rendering ----------
+// ---------- Multi-Page Result Rendering (Single Page / Collapsible List / Combined) ----------
 let lastMultiPageNumbers = [];
 let lastMultiPageTitle = 'Document OCR Result';
 
-function renderMultiPageResults(pageNumbers = lastMultiPageNumbers, titleLabel = lastMultiPageTitle) {
-  lastMultiPageNumbers = pageNumbers;
-  lastMultiPageTitle = titleLabel;
+function getCompletedEntries() {
+  return lastMultiPageNumbers.map((p) => state.pageResults.get(p)).filter(Boolean);
+}
 
-  const entries = pageNumbers.map((p) => state.pageResults.get(p)).filter(Boolean);
+async function openPageEntryInWordEditor(entry) {
+  if (!entry) return;
+  let previewCanvas = null;
+  try {
+    previewCanvas = await renderPageForOcr(entry.page, {
+      returnDomCanvas: true,
+      scaleOverride: 1.1
+    });
+  } catch {
+    previewCanvas = null;
+  }
+  openWordEditor({
+    sourceLabel: `Page ${entry.page} — Word Editor`,
+    sourcePage: entry.page,
+    isCrop: false,
+    hasWordBoxes: false,
+    cropCanvas: previewCanvas,
+    words: entry.words
+  });
+}
 
-  el.pagesResultTitle.textContent = titleLabel;
-  const totalWords = entries.reduce((sum, e) => sum + e.words.length, 0);
-  el.pagesResultMeta.textContent = `${entries.length} page${entries.length === 1 ? '' : 's'} · ${totalWords} words`;
+function setPagesViewMode(mode) {
+  state.pagesViewMode = mode;
+  el.pagesViewTabs.querySelectorAll('.pages-tab-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.pagesMode === mode);
+  });
+  el.pagesSingleContainer.classList.toggle('hidden', mode !== 'single');
+  el.pagesListWrapper.classList.toggle('hidden', mode !== 'list');
+  el.pagesCombinedContainer.classList.toggle('hidden', mode !== 'combined');
+  renderMultiPageResults();
+}
+
+function syncSinglePageResultUI() {
+  const entries = getCompletedEntries();
+  if (!entries.length) {
+    el.selectResultPage.innerHTML = '';
+    el.textareaSinglePage.value = '';
+    el.btnResultPrev.disabled = true;
+    el.btnResultNext.disabled = true;
+    el.btnSingleEditWords.disabled = true;
+    el.btnSingleCopy.disabled = true;
+    return;
+  }
+
+  // Prefer currently selected result page -> current PDF page -> first non-empty page -> first page
+  let activePage = state.activeResultPage;
+  if (!activePage || !entries.some((e) => e.page === activePage)) {
+    if (entries.some((e) => e.page === state.currentPage)) {
+      activePage = state.currentPage;
+    } else {
+      const firstNonEmpty = entries.find((e) => e.words.length > 0);
+      activePage = (firstNonEmpty || entries[0]).page;
+    }
+    state.activeResultPage = activePage;
+  }
+
+  const activeIdx = entries.findIndex((e) => e.page === activePage);
+  const entry = entries[activeIdx];
+
+  // Rebuild dropdown cleanly
+  el.selectResultPage.innerHTML = '';
+  for (const e of entries) {
+    const opt = document.createElement('option');
+    opt.value = String(e.page);
+    opt.textContent = `Page ${e.page} (${e.words.length}w)`;
+    if (e.page === activePage) opt.selected = true;
+    el.selectResultPage.appendChild(opt);
+  }
+
+  el.btnResultPrev.disabled = activeIdx <= 0;
+  el.btnResultNext.disabled = activeIdx >= entries.length - 1;
+  el.btnSingleEditWords.disabled = !entry;
+  el.btnSingleCopy.disabled = !entry || !entry.text;
+
+  // Avoid disrupting cursor if user is actively editing this exact page
+  if (
+    document.activeElement !== el.textareaSinglePage ||
+    Number(el.textareaSinglePage.dataset.page) !== entry.page
+  ) {
+    el.textareaSinglePage.value = entry.text;
+    el.textareaSinglePage.dataset.page = String(entry.page);
+  }
+}
+
+function renderCollapsiblePagesList(entries) {
+  const query = (state.pagesSearchQuery || '').trim();
+  const normQuery = query ? normalizeCompareToken(query, true) : '';
+  const hideEmpty = state.hideEmptyPages;
+
+  const filtered = entries.filter((entry) => {
+    if (hideEmpty && entry.words.length === 0) return false;
+    if (normQuery) {
+      const hay = normalizeCompareToken(entry.text, true);
+      return hay.includes(normQuery) || String(entry.page) === query;
+    }
+    return true;
+  });
 
   el.pagesCardsContainer.innerHTML = '';
 
-  for (const entry of entries) {
+  if (!filtered.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-hint';
+    empty.textContent = query
+      ? `No recognized pages match "${query}".`
+      : 'All recognized pages so far are empty. Uncheck "Hide empty" to view them.';
+    el.pagesCardsContainer.appendChild(empty);
+    return;
+  }
+
+  for (const entry of filtered) {
+    const isExpanded = state.expandedResultPages.has(entry.page);
     const card = document.createElement('div');
     card.className = 'page-result-card';
+    card.dataset.page = String(entry.page);
+    if (entry.page === state.currentPage) card.classList.add('active-pdf-page');
 
     const header = document.createElement('div');
     header.className = 'page-result-card-header';
 
+    const left = document.createElement('div');
+    left.className = 'page-result-card-left';
+
+    const chevron = document.createElement('span');
+    chevron.className = 'page-chevron';
+    chevron.textContent = isExpanded ? '▾' : '▸';
+
     const title = document.createElement('span');
     title.className = 'page-result-card-title';
     title.textContent = `Page ${entry.page} (${entry.words.length} words)`;
-    title.title = 'Jump to this page in viewer';
-    title.addEventListener('click', () => {
-      goToPage(entry.page);
-      if (isMobileViewport()) setMobileTab('viewer');
-    });
+
+    left.appendChild(chevron);
+    left.appendChild(title);
 
     const actions = document.createElement('div');
     actions.className = 'page-result-card-actions';
+
+    const btnJump = document.createElement('button');
+    btnJump.type = 'button';
+    btnJump.className = 'btn btn-ghost btn-xs';
+    btnJump.textContent = 'View';
+    btnJump.title = 'Jump to this page in PDF viewer & Current Page tab';
+    btnJump.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.activeResultPage = entry.page;
+      goToPage(entry.page);
+      setPagesViewMode('single');
+    });
 
     const btnWords = document.createElement('button');
     btnWords.type = 'button';
     btnWords.className = 'btn btn-accent btn-xs';
     btnWords.textContent = 'Edit Words';
-    btnWords.title = 'Open this page in the word-by-word editor & trimmer';
-    btnWords.addEventListener('click', async () => {
-      // Render a lightweight preview on demand so batch OCR doesn't bloat RAM
-      let previewCanvas = null;
-      try {
-        previewCanvas = await renderPageForOcr(entry.page, {
-          returnDomCanvas: true,
-          scaleOverride: 1.1
-        });
-      } catch {
-        previewCanvas = null;
-      }
-      openWordEditor({
-        sourceLabel: `Page ${entry.page} — Word Editor`,
-        sourcePage: entry.page,
-        isCrop: false,
-        hasWordBoxes: false,
-        cropCanvas: previewCanvas,
-        words: entry.words
-      });
+    btnWords.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openPageEntryInWordEditor(entry);
     });
 
     const btnCopy = document.createElement('button');
     btnCopy.type = 'button';
     btnCopy.className = 'btn btn-ghost btn-xs';
     btnCopy.textContent = 'Copy';
-    btnCopy.addEventListener('click', () => copyToClipboard(entry.text));
-
-    actions.appendChild(btnWords);
-    actions.appendChild(btnCopy);
-    header.appendChild(title);
-    header.appendChild(actions);
-
-    const ta = document.createElement('textarea');
-    ta.className = 'rtl-textarea';
-    ta.dir = 'rtl';
-    ta.value = entry.text;
-    ta.addEventListener('input', () => {
-      entry.text = ta.value;
-      updateCombinedTextarea(entries);
+    btnCopy.addEventListener('click', (e) => {
+      e.stopPropagation();
+      copyToClipboard(entry.text);
     });
 
+    actions.appendChild(btnJump);
+    actions.appendChild(btnWords);
+    actions.appendChild(btnCopy);
+    header.appendChild(left);
+    header.appendChild(actions);
+
+    const toggleExpand = () => {
+      if (state.expandedResultPages.has(entry.page)) {
+        state.expandedResultPages.delete(entry.page);
+      } else {
+        state.expandedResultPages.add(entry.page);
+      }
+      renderCollapsiblePagesList(getCompletedEntries());
+    };
+    header.addEventListener('click', toggleExpand);
+
     card.appendChild(header);
-    card.appendChild(ta);
+
+    if (isExpanded) {
+      const ta = document.createElement('textarea');
+      ta.className = 'rtl-textarea';
+      ta.dir = 'rtl';
+      ta.value = entry.text;
+      ta.addEventListener('input', () => {
+        entry.text = ta.value;
+        entry.words = textToWords(ta.value);
+        updateCombinedTextarea(getCompletedEntries());
+      });
+      card.appendChild(ta);
+    } else if (entry.text) {
+      const snippet = document.createElement('div');
+      snippet.className = 'page-card-snippet';
+      snippet.dir = 'rtl';
+      snippet.textContent = entry.text.replace(/\s+/g, ' ').slice(0, 140);
+      snippet.addEventListener('click', toggleExpand);
+      card.appendChild(snippet);
+    }
+
     el.pagesCardsContainer.appendChild(card);
+  }
+}
+
+function renderMultiPageResults(pageNumbers = lastMultiPageNumbers, titleLabel = lastMultiPageTitle) {
+  lastMultiPageNumbers = pageNumbers;
+  lastMultiPageTitle = titleLabel;
+
+  const entries = getCompletedEntries();
+
+  el.pagesResultTitle.textContent = titleLabel;
+  const totalWords = entries.reduce((sum, e) => sum + e.words.length, 0);
+  el.pagesResultMeta.textContent = `${entries.length} page${entries.length === 1 ? '' : 's'} · ${totalWords} words`;
+
+  if (state.pagesViewMode === 'single') {
+    syncSinglePageResultUI();
+  } else if (state.pagesViewMode === 'list') {
+    renderCollapsiblePagesList(entries);
   }
 
   updateCombinedTextarea(entries);
@@ -2458,15 +2638,16 @@ function renderMultiPageResults(pageNumbers = lastMultiPageNumbers, titleLabel =
 }
 
 function updateCombinedTextarea(entries) {
+  if (document.activeElement === el.textareaCombinedOutput) return;
   const combined = entries.map((e) => `===== صفحة ${e.page} =====\n${e.text}`).join('\n\n');
   el.textareaCombinedOutput.value = combined;
 }
 
 function getCombinedPagesText() {
-  if (state.combinedView) {
+  if (state.pagesViewMode === 'combined') {
     return el.textareaCombinedOutput.value;
   }
-  const entries = lastMultiPageNumbers.map((p) => state.pageResults.get(p)).filter(Boolean);
+  const entries = getCompletedEntries();
   return entries.map((e) => `===== صفحة ${e.page} =====\n${e.text}`).join('\n\n');
 }
 
@@ -2789,11 +2970,68 @@ el.btnSaveSelection.addEventListener('click', () => {
 });
 
 // Multi-page result view controls
-el.btnToggleCombined.addEventListener('click', () => {
-  state.combinedView = !state.combinedView;
-  el.pagesCardsContainer.classList.toggle('hidden', state.combinedView);
-  el.pagesCombinedContainer.classList.toggle('hidden', !state.combinedView);
-  el.btnToggleCombined.textContent = state.combinedView ? 'Per-Page' : 'Combined';
+el.pagesViewTabs.querySelectorAll('.pages-tab-btn').forEach((btn) => {
+  btn.addEventListener('click', () => setPagesViewMode(btn.dataset.pagesMode));
+});
+
+el.selectResultPage.addEventListener('change', () => {
+  const p = parseInt(el.selectResultPage.value, 10);
+  if (!Number.isNaN(p)) {
+    state.activeResultPage = p;
+    syncSinglePageResultUI();
+    goToPage(p);
+  }
+});
+
+el.btnResultPrev.addEventListener('click', () => {
+  const entries = getCompletedEntries();
+  const idx = entries.findIndex((e) => e.page === state.activeResultPage);
+  if (idx > 0) {
+    const target = entries[idx - 1].page;
+    state.activeResultPage = target;
+    syncSinglePageResultUI();
+    goToPage(target);
+  }
+});
+
+el.btnResultNext.addEventListener('click', () => {
+  const entries = getCompletedEntries();
+  const idx = entries.findIndex((e) => e.page === state.activeResultPage);
+  if (idx >= 0 && idx < entries.length - 1) {
+    const target = entries[idx + 1].page;
+    state.activeResultPage = target;
+    syncSinglePageResultUI();
+    goToPage(target);
+  }
+});
+
+el.textareaSinglePage.addEventListener('input', () => {
+  const p = state.activeResultPage;
+  if (!p || !state.pageResults.has(p)) return;
+  const entry = state.pageResults.get(p);
+  entry.text = el.textareaSinglePage.value;
+  entry.words = textToWords(entry.text);
+  updateCombinedTextarea(getCompletedEntries());
+});
+
+el.btnSingleEditWords.addEventListener('click', () => {
+  const entry = state.pageResults.get(state.activeResultPage);
+  if (entry) openPageEntryInWordEditor(entry);
+});
+
+el.btnSingleCopy.addEventListener('click', () => {
+  const entry = state.pageResults.get(state.activeResultPage);
+  copyToClipboard(entry?.text || '');
+});
+
+el.inputPagesSearch.addEventListener('input', () => {
+  state.pagesSearchQuery = el.inputPagesSearch.value;
+  renderCollapsiblePagesList(getCompletedEntries());
+});
+
+el.chkHideEmptyPages.addEventListener('change', () => {
+  state.hideEmptyPages = el.chkHideEmptyPages.checked;
+  renderCollapsiblePagesList(getCompletedEntries());
 });
 
 el.btnCopyAll.addEventListener('click', () => copyToClipboard(getCombinedPagesText()));

@@ -652,6 +652,7 @@ html, body {
   background: var(--bg-panel);
   border-left: 1px solid var(--border);
   min-height: 0;
+  overflow: hidden;
 }
 
 .ocr-action-bar {
@@ -660,6 +661,7 @@ html, body {
   gap: 6px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .compare-trigger-btn {
@@ -684,6 +686,7 @@ html, body {
   padding: 10px 12px;
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .progress-box.inline-progress {
@@ -772,6 +775,7 @@ html, body {
   gap: 8px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .result-subheader h3 {
@@ -796,6 +800,7 @@ html, body {
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   background: #111722;
+  flex-shrink: 0;
 }
 
 .crop-preview-header {
@@ -834,6 +839,7 @@ html, body {
   flex-direction: column;
   gap: 7px;
   background: var(--bg-elevated);
+  flex-shrink: 0;
 }
 
 .word-edit-row {
@@ -977,6 +983,7 @@ html, body {
   flex-direction: column;
   gap: 7px;
   background: var(--bg-panel);
+  flex-shrink: 0;
 }
 
 .output-header {
@@ -1016,15 +1023,110 @@ html, body {
   gap: 8px;
 }
 
-/* Multi-Page Cards View */
-.pages-cards-container {
+/* Multi-Page Organized View Modes */
+.pages-view-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 6px 10px;
+  background: #121822;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.pages-tab-btn {
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.pages-tab-btn:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+}
+
+.pages-tab-btn.active {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+/* Mode 1: Single-Page Synced Reader */
+.pages-single-container {
   flex: 1;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  padding: 10px 12px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.pages-single-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.pages-single-nav,
+.pages-single-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.result-page-select {
+  background: var(--bg-app);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
+  font-size: 12px;
+  max-width: 175px;
+}
+
+/* Mode 2: Collapsible, Searchable Pages List */
+.pages-list-wrapper {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pages-list-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+  flex-shrink: 0;
+}
+
+.compact-search {
+  padding: 5px 9px;
+  font-size: 14px;
+}
+
+.pages-cards-container {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 8px 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
 }
 
 .pages-combined-container {
@@ -1036,10 +1138,15 @@ html, body {
 }
 
 .page-result-card {
+  flex-shrink: 0; /* CRITICAL: prevents cards from squishing when many pages exist */
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-elevated);
   overflow: hidden;
+}
+
+.page-result-card.active-pdf-page {
+  border-color: rgba(59, 130, 246, 0.55);
 }
 
 .page-result-card-header {
@@ -1047,32 +1154,66 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 10px;
-  border-bottom: 1px solid var(--border);
+  padding: 8px 10px;
   background: rgba(0, 0, 0, 0.18);
+  cursor: pointer;
+  user-select: none;
+}
+
+.page-result-card-header:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.page-result-card-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.page-chevron {
+  font-size: 11px;
+  color: var(--text-secondary);
+  width: 12px;
+  text-align: center;
+  flex-shrink: 0;
 }
 
 .page-result-card-title {
   font-weight: 600;
   font-size: 12px;
-  cursor: pointer;
   color: #93c5fd;
+  white-space: nowrap;
 }
 
-.page-result-card-title:hover {
-  text-decoration: underline;
+.page-card-snippet {
+  padding: 6px 11px 8px;
+  font-family: var(--font-arabic);
+  font-size: 14px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+}
+
+.page-card-snippet:hover {
+  color: var(--text-primary);
 }
 
 .page-result-card-actions {
   display: flex;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .page-result-card textarea {
   border: none;
+  border-top: 1px solid var(--border);
   border-radius: 0;
   background: var(--bg-app);
-  min-height: 120px;
+  min-height: 210px;
   display: block;
 }
 

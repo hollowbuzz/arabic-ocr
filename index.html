@@ -324,15 +324,48 @@
               <span id="pages-result-meta" class="meta-text">0 pages</span>
             </div>
             <div class="subheader-actions">
-              <button id="btn-toggle-combined" class="btn btn-ghost btn-xs" type="button">Combined</button>
               <button id="btn-copy-all" class="btn btn-primary btn-xs" type="button">Copy All</button>
               <button id="btn-save-all" class="btn btn-secondary btn-xs" type="button">.txt</button>
               <button id="btn-export-shamela" class="btn btn-accent btn-xs" type="button" title="Export as a classic Shamela (المكتبة الشاملة) .htm book">Shamela .htm</button>
             </div>
           </div>
 
-          <div id="pages-cards-container" class="pages-cards-container"></div>
+          <!-- Organized 3-Mode View Switcher -->
+          <div id="pages-view-tabs" class="pages-view-tabs" role="tablist" aria-label="OCR output view mode">
+            <button class="pages-tab-btn active" data-pages-mode="single" type="button" role="tab">Current Page</button>
+            <button class="pages-tab-btn" data-pages-mode="list" type="button" role="tab">Pages List</button>
+            <button class="pages-tab-btn" data-pages-mode="combined" type="button" role="tab">Combined</button>
+          </div>
 
+          <!-- Mode 1: Single-Page Synced Reader (Default — clean, full-height, never shrinks) -->
+          <div id="pages-single-container" class="pages-single-container">
+            <div class="pages-single-toolbar">
+              <div class="pages-single-nav">
+                <button id="btn-result-prev" class="btn btn-icon btn-xs" type="button" title="Previous recognized page">&#8592;</button>
+                <select id="select-result-page" class="result-page-select" aria-label="Jump to recognized page"></select>
+                <button id="btn-result-next" class="btn btn-icon btn-xs" type="button" title="Next recognized page">&#8594;</button>
+              </div>
+              <div class="pages-single-actions">
+                <button id="btn-single-edit-words" class="btn btn-accent btn-xs" type="button" title="Open this page in the word-by-word editor & trimmer">Edit Words</button>
+                <button id="btn-single-copy" class="btn btn-ghost btn-xs" type="button">Copy Page</button>
+              </div>
+            </div>
+            <textarea id="textarea-single-page" class="rtl-textarea full-height" dir="rtl" placeholder="النص المستخرج لهذه الصفحة..."></textarea>
+          </div>
+
+          <!-- Mode 2: Collapsible, Searchable Pages List -->
+          <div id="pages-list-wrapper" class="pages-list-wrapper hidden">
+            <div class="pages-list-filter-bar">
+              <input id="input-pages-search" class="rtl-input compact-search" dir="rtl" type="search" placeholder="ابحث في الصفحات..." aria-label="Search recognized pages" />
+              <label class="checkbox-field small" title="Hide blank pages with 0 words">
+                <input id="chk-hide-empty-pages" type="checkbox" checked />
+                <span>Hide empty</span>
+              </label>
+            </div>
+            <div id="pages-cards-container" class="pages-cards-container"></div>
+          </div>
+
+          <!-- Mode 3: Combined Full Document -->
           <div id="pages-combined-container" class="pages-combined-container hidden">
             <textarea id="textarea-combined-output" class="rtl-textarea full-height" dir="rtl"></textarea>
           </div>
